@@ -66,9 +66,12 @@ function correctionFromStats(stats: ImageStats, vibe: VibeId): Correction {
   const night = vibe === 'rave' || vibe === 'cinematic';
   const target = night ? 0.36 : 0.46;
   let exposure = 0;
-  if (Math.abs(meanLuma - target) > 0.05) {
+  // bright scenes (overcast sky, snow, high-key) are often meant to be bright: only
+  // pull down gently, mostly when highlights are actually clipping
+  const tooBright = meanLuma > 0.62 && (meanLuma > 0.72 || clipH > 0.05);
+  if (meanLuma < target - 0.05 || tooBright) {
     const ev = Math.log2(srgbToLinear(target) / Math.max(srgbToLinear(meanLuma), 0.002));
-    exposure = clamp(ev * 0.65, -1, 1.5);
+    exposure = ev > 0 ? clamp(ev * 0.65, 0, 1.25) : clamp(ev * 0.35, -0.6, 0);
     // already clipped highlights: don't push brighter much
     if (exposure > 0 && clipH > 0.03) exposure *= 0.5;
     if (Math.abs(exposure) >= 0.1) notes.push(exposure > 0 ? 'brightened the underexposed frame' : 'pulled down the overexposed frame');
@@ -93,7 +96,7 @@ function correctionFromStats(stats: ImageStats, vibe: VibeId): Correction {
 
   let highlights = 0;
   if (clipH > 0.01 || meanLuma > 0.65) {
-    highlights = -clamp(15 + clipH * 400, 15, 55);
+    highlights = -clamp(15 + clipH * 250, 15, 40);
     notes.push('recovered bright highlights');
   }
   let shadows = 0;
@@ -190,9 +193,14 @@ export function localAnalyze(stats: ImageStats, vibe: VibeId, notes?: string): L
   if (/subtle|light touch|gentle/.test(text)) p.intensity = Math.min(p.intensity, 70);
 
   const params = sanitizeParams(p);
+  // tidy numbers (LLM-like, readable in the UI)
+  for (const k of Object.keys(params) as (keyof GradeParams)[]) {
+    const v = params[k];
+    if (typeof v === 'number') (params as unknown as Record<string, number>)[k] = k === 'exposure' ? Math.round(v * 100) / 100 : Math.round(v);
+  }
   const fixes = corr.notes.length ? corr.notes.join(', ') : 'kept the balanced exposure and colour';
   const reasoning =
-    `Edify Local ${fixes}, then applied the "${preset.name}" ${preset.category.replace('-', ' ')} look based on ${pick.why}` +
+    `Edify Local ${fixes}, then applied the "${preset.name}" ${preset.category.replace(/-/g, ' ')} look based on ${pick.why}` +
     (extras.length ? `, nudged ${extras.join(' and ')} per your notes.` : '.');
   return { lookName: preset.name, category: preset.category, reasoning, params };
 }

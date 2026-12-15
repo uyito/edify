@@ -308,8 +308,9 @@ export function makeColorGrader(p: GradeParams, transfer?: ColorTransfer | null)
         const C0 = Math.hypot(lab[1], lab[2]);
         const C = Math.hypot(A, B);
         if (C0 > 1e-4) {
-          // natural hue, chroma follows the grade only mildly
-          const Cp = C0 * clamp(C / C0, 0.8, 1.15);
+          // natural hue, chroma follows the grade only mildly (but a full desaturation
+          // still wins, so saturation -100 is always grey)
+          const Cp = C0 * clamp(C / C0, Math.min(0.8, satFactor), 1.15);
           const pa = (lab[1] / C0) * Cp;
           const pb = (lab[2] / C0) * Cp;
           const w = skin * skinK;

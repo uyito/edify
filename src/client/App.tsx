@@ -497,7 +497,16 @@ export function App() {
       ps.map((p) =>
         p.id === id || p.status === 'analyzing'
           ? p
-          : { ...p, status: 'graded', error: undefined, look: { ...src, params: structuredClone(src.params), edited: true } },
+          : {
+              ...p,
+              status: 'graded',
+              error: undefined,
+              look: {
+                ...src,
+                params: structuredClone(src.params),
+                edited: !p.ai || JSON.stringify(p.ai.params) !== JSON.stringify(src.params),
+              },
+            },
       ),
     );
     setNotice(`Copied “${src.lookName}” to all photos.`);
@@ -626,7 +635,7 @@ export function App() {
       const thumb = await pixelsToBlob(px, 'image/jpeg', 0.85);
       setReference((old) => {
         if (old) URL.revokeObjectURL(old.url);
-        return { name: f.name, url: URL.createObjectURL(thumb), stats, strength: old?.strength ?? 70 };
+        return { name: f.name, url: URL.createObjectURL(thumb), stats, strength: old?.strength ?? 60 };
       });
     } catch (err) {
       setRefError(`Couldn't read that image: ${errorMessage(err)}`);
@@ -737,7 +746,7 @@ export function App() {
           )}
           <span className={`provider-chip ${isLocal ? 'local' : ''}`} title="Current AI provider">
             <span className="dot" aria-hidden="true" />
-            {providerInfo?.label ?? (isLocal ? 'Edify Local' : settings.provider.provider)}
+            {(providerInfo?.label ?? (isLocal ? 'Edify Local' : settings.provider.provider)).replace(/\s*\(.*\)\s*$/, '')}
           </span>
         </div>
       </header>

@@ -29,7 +29,6 @@ export const PhotoCard = memo(function PhotoCard({ photo, index, onOpen, onRetry
         className="card-media"
         onClick={() => onOpen(photo.id)}
         aria-label={`Open ${photo.name} in the editor`}
-        style={{ aspectRatio: `${photo.preview.width} / ${photo.preview.height}` }}
       >
         <img src={src} alt={photo.name} loading="lazy" draggable={false} />
         {photo.status === 'analyzing' && (

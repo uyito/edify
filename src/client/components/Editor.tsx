@@ -49,7 +49,9 @@ export function Editor(p: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [p]);
 
-  const presetMatch = look ? PRESETS.find((pr) => pr.name === look.lookName) : undefined;
+  const presetMatch = look
+    ? PRESETS.find((pr) => pr.name === look.lookName && JSON.stringify(pr.params) === JSON.stringify(look.params))
+    : undefined;
 
   return (
     <div className="editor-backdrop" role="presentation">

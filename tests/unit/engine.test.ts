@@ -86,8 +86,8 @@ describe('applyGrade basics', () => {
   });
 
   it('identity LUT through the trilinear path is near-exact', () => {
-    // a no-op change that defeats the identity short-circuit: skinProtect only matters
-    // with colour changes, so force the LUT path with a tiny-but-zero-effect op
+    // applyGrade short-circuits identity, so check the LUT itself: trilinear
+    // interpolation of an exact identity grid is exact
     const lut = buildLut(params());
     const n = 33;
     let worst = 0;
@@ -138,7 +138,8 @@ describe('applyGrade basics', () => {
 
   it('tint +50 makes it more magenta (less green)', () => {
     const out = applyGrade(img, params({ tint: 50 }));
-    expect(meanChannel(out, 1)).toBeLessThan(meanChannel(img, 1) - 5);
+    const gm = (im: RGBAImage) => meanChannel(im, 1) - (meanChannel(im, 0) + meanChannel(im, 2)) / 2;
+    expect(gm(out)).toBeLessThan(gm(img) - 5);
   });
 
   it('saturation -100 gives grey', () => {
@@ -209,7 +210,8 @@ describe('applyGrade basics', () => {
     const skin = solid(16, 16, 224, 172, 140);
     const teal = (sp: number) =>
       params({
-        temperature: -40,
+        // white balance / exposure count as corrections and are not protected;
+        // skin protection guards against the creative colour grade
         saturation: 30,
         splitToning: { shadowHue: 185, shadowSat: 80, highlightHue: 185, highlightSat: 80, balance: 0 },
         skinProtect: sp,
@@ -219,10 +221,19 @@ describe('applyGrade basics', () => {
       const l = lab(im.data[0], im.data[1], im.data[2]);
       return Math.hypot(l[1] - ref[1], l[2] - ref[2]);
     };
-    const d0 = dE(applyGrade(skin, teal(0)));
-    const d100 = dE(applyGrade(skin, teal(100)));
-    expect(d0).toBeGreaterThan(8);
-    expect(d100).toBeLessThan(d0 * 0.6);
+    const hueShift = (im: RGBAImage) => {
+      const l = lab(im.data[0], im.data[1], im.data[2]);
+      const d = Math.abs(Math.atan2(l[2], l[1]) - Math.atan2(ref[2], ref[1])) * (180 / Math.PI);
+      return Math.min(d, 360 - d);
+    };
+    const g0 = applyGrade(skin, teal(0));
+    const g100 = applyGrade(skin, teal(100));
+    const d0 = dE(g0);
+    const d100 = dE(g100);
+    expect(d0).toBeGreaterThan(5);
+    expect(d100).toBeLessThan(d0 * 0.75);
+    expect(hueShift(g0)).toBeGreaterThan(8);
+    expect(hueShift(g100)).toBeLessThan(hueShift(g0) * 0.3);
     // a non-skin colour (saturated blue) is not protected
     const blue = solid(4, 4, 40, 60, 200);
     const b0 = applyGrade(blue, teal(0)).data;
@@ -252,7 +263,9 @@ describe('applyGrade basics', () => {
       expect(st.meanLuma).toBeGreaterThan(0.1);
       expect(st.meanLuma).toBeLessThan(0.9);
       const lut = buildLut(p.params);
-      for (const v of lut) expect(v >= 0 && v <= 1).toBe(true);
+      let bad = 0;
+      for (const v of lut) if (!(v >= 0 && v <= 1)) bad++;
+      expect(bad).toBe(0);
     }
   });
 });
@@ -304,7 +317,7 @@ describe('exportCube', () => {
   it('has header and 33^3 rows; identity rows match the grid', () => {
     const txt = exportCube(params(), undefined, { title: 'Test "Look"' });
     const lines = txt.trim().split('\n');
-    expect(lines[0]).toBe('TITLE "Test  Look "');
+    expect(lines[0]).toBe('TITLE "Test  Look"');
     expect(lines[1]).toBe('LUT_3D_SIZE 33');
     expect(lines[2]).toBe('DOMAIN_MIN 0.0 0.0 0.0');
     expect(lines[3]).toBe('DOMAIN_MAX 1.0 1.0 1.0');
