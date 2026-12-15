@@ -83,11 +83,15 @@ function correctionFromStats(stats: ImageStats, vibe: VibeId): Correction {
   let temperature = 0;
   let tint = 0;
   if (m > 0.04) {
-    const wbStrength = vibe === 'rave' ? 0.25 : 0.6;
+    // Grey-world is only trustworthy on low-colour scenes: a colourful subject (green leaves,
+    // a red apple, a sunset) is not a colour cast, so back off as mean saturation rises.
+    const satT = clamp((sat - 0.18) / 0.27, 0, 1);
+    const colourTrust = 1 - satT * satT * (3 - 2 * satT) * 0.85;
+    const wbStrength = (vibe === 'rave' ? 0.25 : 0.6) * colourTrust;
     const warm = (rgb[0] - rgb[2]) / m; // >0 = warm cast
     const green = (rgb[1] - (rgb[0] + rgb[2]) / 2) / m; // >0 = green cast
-    if (Math.abs(warm) > 0.08) temperature = clamp(-warm * 60 * wbStrength, -30, 30);
-    if (Math.abs(green) > 0.04) tint = clamp(green * 120 * wbStrength, -25, 25);
+    if (Math.abs(warm) > 0.08) temperature = clamp(-warm * 60 * wbStrength, -20, 20);
+    if (Math.abs(green) > 0.04) tint = clamp(green * 120 * wbStrength, -15, 15);
     if (Math.abs(temperature) >= 4) notes.push(temperature < 0 ? 'neutralised a warm cast' : 'neutralised a cool cast');
     else temperature = 0;
     if (Math.abs(tint) >= 4) notes.push(tint > 0 ? 'removed a green tint' : 'removed a magenta tint');
