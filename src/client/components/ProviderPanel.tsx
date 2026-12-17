@@ -1,12 +1,14 @@
 import { useEffect, useId, useState } from 'react';
 import type { ProviderId, ProviderInfo } from '../../shared/types';
 import { api, errorMessage } from '../lib/api';
+import { startOpenRouterLogin } from '../lib/openrouter';
 import { toProviderConfig } from '../lib/storage';
 import type { ProviderSettings } from '../lib/types';
 import { Section } from './Section';
 
 const FALLBACK: ProviderInfo[] = [
   { id: 'local', label: 'Edify Local (no key)', defaultModel: 'built-in', serverKeyConfigured: true, supportsVision: false, supportsImageGeneration: false },
+  { id: 'openrouter', label: 'OpenRouter (log in)', defaultModel: '', serverKeyConfigured: false, supportsVision: true, supportsImageGeneration: false, supportsLogin: true },
   { id: 'openai', label: 'OpenAI (ChatGPT)', defaultModel: '', serverKeyConfigured: false, supportsVision: true, supportsImageGeneration: true },
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultModel: '', serverKeyConfigured: false, supportsVision: true, supportsImageGeneration: false },
   { id: 'gemini', label: 'Google Gemini', defaultModel: '', serverKeyConfigured: false, supportsVision: true, supportsImageGeneration: true },
@@ -28,7 +30,7 @@ export function ProviderPanel({ providers, providersError, value, onChange, onRe
   const info = list.find((p) => p.id === value.provider) ?? list[0];
   const isLocal = value.provider === 'local';
   const [models, setModels] = useState<string[]>([]);
-  const [busy, setBusy] = useState<'models' | 'test' | null>(null);
+  const [busy, setBusy] = useState<'models' | 'test' | 'login' | null>(null);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [showKey, setShowKey] = useState(false);
 
@@ -65,6 +67,17 @@ export function ProviderPanel({ providers, providersError, value, onChange, onRe
     } catch (err) {
       setResult({ ok: false, message: errorMessage(err) });
     } finally {
+      setBusy(null);
+    }
+  }
+
+  async function login() {
+    setBusy('login');
+    setResult(null);
+    try {
+      await startOpenRouterLogin();
+    } catch (err) {
+      setResult({ ok: false, message: errorMessage(err) });
       setBusy(null);
     }
   }
@@ -122,9 +135,32 @@ export function ProviderPanel({ providers, providersError, value, onChange, onRe
               />
             </>
           )}
+          {info.supportsLogin && (
+            <div className="login-box">
+              {key.trim() ? (
+                <div className="row gap-sm">
+                  <span className="pill pill-ok" data-testid="login-connected">
+                    Connected
+                  </span>
+                  <button type="button" className="link-btn danger" onClick={() => setKey('')} data-testid="login-disconnect">
+                    Disconnect
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={login} disabled={busy !== null} data-testid="login-connect">
+                    {busy === 'login' ? 'Opening OpenRouter…' : 'Connect with OpenRouter'}
+                  </button>
+                  <p className="hint">
+                    Log in at OpenRouter and approve. No key to paste. One account gives you GPT, Claude, Gemini, Kimi and more.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
           <div className="label-row">
             <label className="field-label" htmlFor={`${ids}-key`}>
-              API key
+              {info.supportsLogin ? 'Or paste an API key' : 'API key'}
             </label>
             {info.serverKeyConfigured ? (
               <span className="pill pill-ok" title="The Edify server has a key for this provider">

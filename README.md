@@ -16,6 +16,10 @@ a person mask keeps the person's pixels bit-for-bit and only the background is s
 ## Features (MVP)
 
 - **Batch grading**: up to 20 photos per batch; start the next batch when you're done.
+- **Log in, no keys**: "Connect with OpenRouter" signs you in and gives Edify access to GPT, Claude, Gemini,
+  Kimi and more through one account.
+- **Any common image format**: JPEG, PNG, WebP, HEIC/HEIF (iPhone), TIFF, AVIF, GIF, BMP and SVG. Camera RAW
+  files are not supported yet.
 - **Bring your own AI**: OpenAI, Anthropic Claude, Google Gemini, Moonshot Kimi, any OpenAI-compatible endpoint
   (OpenRouter, Ollama, LM Studio…), or **Edify Local** (built-in heuristics, no API key, works offline).
 - **AI decides the look**: natural, bright & airy, warm film, cinematic, moody, black & white, retro, vibrant,
@@ -30,11 +34,15 @@ a person mask keeps the person's pixels bit-for-bit and only the background is s
 
 ## Connecting your AI
 
-Chat subscriptions (ChatGPT Plus, Claude Pro, Gemini Advanced) can't be used by third-party apps. Each provider
-needs an **API key**:
+The easiest way is **Connect with OpenRouter**: pick OpenRouter as the provider, click the button, log in on
+OpenRouter and approve. No key to paste. You pay OpenRouter for usage and choose any model it offers.
+
+Chat subscriptions (ChatGPT Plus, Claude Pro, Gemini Advanced) can't be used by third-party apps. To use a
+provider directly, you need its **API key**:
 
 | Provider | Get a key | Default model |
 |---|---|---|
+| OpenRouter | log in, or https://openrouter.ai/keys | `google/gemini-2.5-flash` |
 | OpenAI (ChatGPT) | https://platform.openai.com/api-keys | `gpt-5-mini` |
 | Anthropic (Claude) | https://console.anthropic.com/settings/keys | `claude-opus-5-5` |
 | Google Gemini | https://aistudio.google.com/apikey | `gemini-2.5-flash` |
@@ -47,7 +55,7 @@ Edify server to call the provider. Model names change often, so use **Fetch mode
 list. You can also set keys on the server instead (then users don't need to enter one):
 
 ```bash
-export OPENAI_API_KEY=...      # or ANTHROPIC_API_KEY, GEMINI_API_KEY, MOONSHOT_API_KEY, OPENAI_COMPATIBLE_API_KEY
+export OPENAI_API_KEY=...      # or OPENROUTER_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, MOONSHOT_API_KEY, OPENAI_COMPATIBLE_API_KEY
 ```
 
 ## Run it
@@ -66,6 +74,9 @@ npm run fetch:model   # one-time: downloads the person-segmentation model (~170 
 npm start             # builds the web app and serves everything on http://localhost:3000
 ```
 
+Keep the default port when using the OpenRouter login on your own machine: its login page only returns to
+`localhost` on port 3000 (or to an `https` address once the app is hosted).
+
 For development with hot reload (web app on http://localhost:3000):
 
 ```bash
@@ -83,7 +94,7 @@ npm run fetch:samples # downloads public sample photos into ./samples
 ```
 
 ```bash
-npm run test:e2e      # full browser test: upload 25 photos, batch limit, grade, edit, background, export ZIP
+npm run test:e2e      # full browser test: upload 25 photos, batch limit, grade, edit, background, HEIC/TIFF, login, export ZIP
 ```
 
 ## Project layout

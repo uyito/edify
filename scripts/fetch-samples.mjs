@@ -28,6 +28,8 @@ const SOURCES = [
   'https://raw.githubusercontent.com/tensorflow/models/master/research/object_detection/test_images/image2.jpg',
   'https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg',
   'https://raw.githubusercontent.com/pytorch/hub/master/images/deeplab1.png',
+  // HEIC (iPhone format) for the conversion tests; lives in samples/formats so batches of photos stay 25
+  'https://raw.githubusercontent.com/strukturag/libheif/master/examples/example.heic',
 ];
 
 const dir = path.resolve('samples');
@@ -35,7 +37,9 @@ await mkdir(dir, { recursive: true });
 let ok = 0;
 for (const url of SOURCES) {
   const name = url.split('/').slice(-2).join('_');
-  const file = path.join(dir, name);
+  const isFormat = /\.heic$/i.test(name);
+  if (isFormat) await mkdir(path.join(dir, 'formats'), { recursive: true });
+  const file = isFormat ? path.join(dir, 'formats', name) : path.join(dir, name);
   try {
     await stat(file);
     ok++;

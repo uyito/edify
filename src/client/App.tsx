@@ -18,7 +18,8 @@ import {
   base64ToBlob,
   bitmapToPixels,
   blobToBase64,
-  decodeFile,
+  FORMATS_LABEL,
+  openImage,
   decodeMaskPng,
   downloadBlob,
   exportName,
@@ -28,6 +29,7 @@ import {
 } from './lib/image';
 import { loadSettings, saveSettings, toProviderConfig } from './lib/storage';
 import type { AppSettings, BackgroundSpec, BackgroundState, Photo, ReferenceState } from './lib/types';
+import { completeOpenRouterLogin, hasPendingOpenRouterLogin } from './lib/openrouter';
 import { getPool, runLimited } from './lib/workerPool';
 
 /* ------------------------------------------------------------------ helpers */
@@ -37,7 +39,7 @@ const newId = () => `p${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 let orderCounter = 0;
 
 async function createPhoto(file: File, order: number): Promise<Photo> {
-  const bmp = await decodeFile(file);
+  const { bitmap: bmp, source } = await openImage(file);
   let width: number;
   let height: number;
   let preview;
@@ -55,7 +57,7 @@ async function createPhoto(file: File, order: number): Promise<Photo> {
   return {
     id,
     order,
-    file,
+    file: source,
     name: file.name,
     width,
     height,
@@ -171,6 +173,7 @@ export function App() {
   const [dragOver, setDragOver] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
+  const loginPending = useRef(hasPendingOpenRouterLogin());
   const photosRef = useRef(photos);
   photosRef.current = photos;
   const bgRef = useRef(bg);
@@ -193,7 +196,7 @@ export function App() {
     try {
       const list = await api.providers();
       setProviders(list);
-      if (!initial.hadSaved) {
+      if (!initial.hadSaved && !loginPending.current) {
         // Nothing configured by the user: prefer a provider the server has a key for, else Edify Local.
         const preferred = list.find((p) => p.id !== 'local' && p.serverKeyConfigured && p.supportsVision);
         setSettings((s) => ({ ...s, provider: { ...s.provider, provider: preferred ? preferred.id : 'local' } }));
@@ -206,6 +209,21 @@ export function App() {
   useEffect(() => {
     void loadProviders();
   }, [loadProviders]);
+
+  // Returning from "Connect with OpenRouter": swap the one-time code for the user's key.
+  useEffect(() => {
+    if (!loginPending.current) return;
+    loginPending.current = false;
+    completeOpenRouterLogin()
+      .then((key) => {
+        setSettings((s) => ({
+          ...s,
+          provider: { ...s.provider, provider: 'openrouter', apiKeys: { ...s.provider.apiKeys, openrouter: key } },
+        }));
+        setNotice('Connected to OpenRouter. You can grade photos now.');
+      })
+      .catch((err) => setNotice(`OpenRouter login failed: ${errorMessage(err)}`));
+  }, []);
 
   const providerInfo = providers?.find((p) => p.id === settings.provider.provider);
   const canGenerate = !!providerInfo?.supportsImageGeneration;
@@ -239,7 +257,7 @@ export function App() {
         `Skipped ${rejected.length} file${rejected.length === 1 ? '' : 's'} (${rejected
           .slice(0, 3)
           .map((f) => f.name)
-          .join(', ')}${rejected.length > 3 ? '…' : ''}). Edify accepts JPG, PNG and WebP.`,
+          .join(', ')}${rejected.length > 3 ? '…' : ''}). Edify accepts image files: ${FORMATS_LABEL}.`,
       );
     }
     if (!take.length) return;
@@ -247,19 +265,24 @@ export function App() {
     importingRef.current += take.length;
     setImporting((n) => n + take.length);
     const failed: string[] = [];
+    const reasons = new Set<string>();
     const orders = take.map(() => orderCounter++);
     await runLimited(take, 3, async (file, i) => {
       try {
         const photo = await createPhoto(file, orders[i]);
         setPhotos((ps) => [...ps, photo].sort((a, b) => a.order - b.order));
-      } catch {
+      } catch (err) {
         failed.push(file.name);
+        reasons.add(errorMessage(err));
       } finally {
         importingRef.current--;
         setImporting((n) => n - 1);
       }
     });
-    if (failed.length) setNotice(`Couldn't read ${failed.join(', ')}. The file may be corrupted or in an unsupported format.`);
+    if (failed.length) {
+      const why = [...reasons].filter((r) => /RAW|server|not an image|convert/i.test(r)).join(' ');
+      setNotice(`Couldn't read ${failed.join(', ')}. ${why || 'The file may be corrupted or in an unsupported format.'}`);
+    }
   }, []);
 
   const removePhoto = useCallback((id: string) => {
@@ -628,7 +651,7 @@ export function App() {
     setRefLoading(true);
     setRefError(null);
     try {
-      const bmp = await decodeFile(f);
+      const { bitmap: bmp } = await openImage(f);
       const px = bitmapToPixels(bmp, 512);
       bmp.close();
       const stats = computeColorStats(px);
@@ -644,11 +667,17 @@ export function App() {
     }
   }, []);
 
-  const onBgUpload = useCallback((f: File) => {
-    setBg((b) => {
-      if (b.uploaded) URL.revokeObjectURL(b.uploaded.url);
-      return { ...b, uploaded: { blob: f, url: URL.createObjectURL(f), name: f.name } };
-    });
+  const onBgUpload = useCallback(async (f: File) => {
+    try {
+      const { bitmap, source } = await openImage(f);
+      bitmap.close();
+      setBg((b) => {
+        if (b.uploaded) URL.revokeObjectURL(b.uploaded.url);
+        return { ...b, uploaded: { blob: source, url: URL.createObjectURL(source), name: f.name } };
+      });
+    } catch (err) {
+      setNotice(`Couldn't read ${f.name}. ${errorMessage(err)}`);
+    }
   }, []);
 
   const onGenerateBg = useCallback(async () => {
