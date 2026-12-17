@@ -63,10 +63,10 @@ npm run fetch:model   # one-time: downloads the person-segmentation model (~170 
 ```
 
 ```bash
-npm start             # builds the web app and serves everything on http://localhost:8787
+npm start             # builds the web app and serves everything on http://localhost:3000
 ```
 
-For development with hot reload (web app on http://localhost:5173):
+For development with hot reload (web app on http://localhost:3000):
 
 ```bash
 npm run dev

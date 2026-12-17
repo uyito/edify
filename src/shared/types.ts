@@ -101,7 +101,7 @@ export const VIBES = [
 ] as const;
 export type VibeId = (typeof VIBES)[number]['id'];
 
-export type ProviderId = 'openai' | 'anthropic' | 'gemini' | 'kimi' | 'openai-compatible' | 'local';
+export type ProviderId = 'openrouter' | 'openai' | 'anthropic' | 'gemini' | 'kimi' | 'openai-compatible' | 'local';
 
 export interface ProviderConfig {
   provider: ProviderId;
@@ -216,6 +216,8 @@ export interface ProviderInfo {
   supportsVision: boolean;
   supportsImageGeneration: boolean;
   keyHelpUrl?: string;
+  /** true when the user can connect by logging in at the provider (OAuth) instead of pasting a key */
+  supportsLogin?: boolean;
 }
 
 export interface ApiError {

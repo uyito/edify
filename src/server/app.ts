@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { MAX_BATCH, VIBES, type GenerateBackgroundResponse, type ProviderId, type SegmentResponse, type VibeId } from '../shared/types';
 import { runAnalyze, stripDataPrefix } from './analyze';
 import { listProviders, LOCAL_INFO, resolveProvider } from './providers/registry';
+import { exchangeOpenRouterCode, openRouterAuthUrl } from './providers/openrouter';
+import { convertToJpeg } from './convert';
 import { ProviderError, type Env, type ProviderContext } from './providers/types';
 import { getDefaultSegmenter, type Segmenter } from './segmentation/segmenter';
 
@@ -17,7 +19,7 @@ const MAX_SEGMENT_BYTES = 25 * 1024 * 1024;
 
 const decodedSize = (b64: string) => Math.floor((b64.length * 3) / 4);
 
-const providerIds = ['openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local'] as const satisfies readonly ProviderId[];
+const providerIds = ['openrouter', 'openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local'] as const satisfies readonly ProviderId[];
 const vibeIds = VIBES.map((v) => v.id) as [VibeId, ...VibeId[]];
 
 const ProviderSchema = z.object({
@@ -26,6 +28,8 @@ const ProviderSchema = z.object({
   model: z.string().max(200).optional(),
   baseUrl: z.string().max(2048).optional(),
 });
+
+const ExchangeSchema = z.object({ code: z.string().min(1).max(2048), codeVerifier: z.string().min(43).max(128) });
 
 const StatsSchema = z
   .object({
@@ -121,7 +125,37 @@ export function createApp(opts: AppOptions = {}): express.Express {
 
   const app = express();
   app.disable('x-powered-by');
+  // Raw upload for formats browsers can't decode (HEIC, TIFF, ...). Must come before the JSON parser.
+  app.post('/api/convert', express.raw({ type: () => true, limit: '200mb' }), async (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (buf.length === 0) {
+      res.status(400).json({ error: 'No image data received.' });
+      return;
+    }
+    try {
+      const jpeg = await convertToJpeg(buf);
+      res.setHeader('content-type', 'image/jpeg');
+      res.send(jpeg);
+    } catch (err) {
+      res.status(415).json({ error: (err as Error).message });
+    }
+  });
+
   app.use('/api', express.json({ limit: '60mb' }));
+
+  app.get('/api/openrouter/config', (_req, res) => {
+    res.json({ authUrl: openRouterAuthUrl(env) });
+  });
+
+  app.post('/api/openrouter/exchange', async (req, res) => {
+    const body = parseBody(ExchangeSchema, req, res);
+    if (!body) return;
+    try {
+      res.json({ key: await exchangeOpenRouterCode(body.code, body.codeVerifier, ctx) });
+    } catch (err) {
+      sendProviderError(res, err);
+    }
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
