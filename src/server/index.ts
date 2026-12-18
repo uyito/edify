@@ -6,7 +6,9 @@ import { createApp } from './app';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const clientDir = resolve(here, '../../dist/client');
-const port = Number(process.env.PORT) || 8787;
+const portArg = process.argv.find((a) => a.startsWith('--port='))?.slice(7);
+// 3000 by default: OpenRouter's login only redirects back to localhost on port 3000.
+const port = Number(portArg) || Number(process.env.PORT) || 3000;
 
 const app = createApp();
 

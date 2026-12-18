@@ -150,7 +150,7 @@ describe('basic routes', () => {
 
   it('lists providers with serverKeyConfigured from env', async () => {
     const list = (await (await fetch(`${appUrl}/api/providers`)).json()) as ProviderInfo[];
-    expect(list.map((p) => p.id)).toEqual(['openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local']);
+    expect(list.map((p) => p.id)).toEqual(['openrouter', 'openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local']);
     const by = Object.fromEntries(list.map((p) => [p.id, p]));
     expect(by.gemini.serverKeyConfigured).toBe(true); // GOOGLE_API_KEY
     expect(by.openai.serverKeyConfigured).toBe(false);
@@ -609,7 +609,14 @@ describe('local provider (end-to-end with a real photo)', () => {
       const [a, b] = body.results;
       // the darkened copy should be brightened more
       expect(b.params.exposure).toBeGreaterThanOrEqual(a.params.exposure);
-      if (mode === 'unified') expect(a.lookName).toBe(b.lookName);
+      if (mode === 'unified') {
+        expect(a.lookName).toBe(b.lookName);
+        const reversed = await post('/api/analyze', {
+          provider: { provider: 'local' }, vibe: 'auto', mode,
+          images: [{ id: 'b', jpegBase64: dark }, { id: 'a', jpegBase64: jpeg }],
+        });
+        expect((reversed.body as AnalyzeResponse).results).toEqual([b, a]);
+      }
     }
     expect(recorded).toHaveLength(0);
   });

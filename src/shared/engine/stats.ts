@@ -21,6 +21,7 @@ export function computeImageStats(
   const step = sampleStep(n, 400_000);
   const grey = channels < 3;
   let count = 0;
+  let center = 0, centerCount = 0;
   let sumL = 0;
   let sumL2 = 0;
   let clipH = 0;
@@ -35,6 +36,12 @@ export function computeImageStats(
     const g = grey ? r : data[p + 1];
     const b = grey ? r : data[p + 2];
     const l = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    const x = i % width;
+    const y = Math.floor(i / width);
+    if (x >= width / 4 && x < width * .75 && y >= height / 4 && y < height * .75) {
+      center += l;
+      centerCount++;
+    }
     sumL += l;
     sumL2 += l * l;
     const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
@@ -54,6 +61,7 @@ export function computeImageStats(
   const variance = Math.max(0, sumL2 / count - meanLuma * meanLuma);
   return {
     meanLuma,
+    centerLuma: centerCount ? center / centerCount : meanLuma,
     lumaStd: Math.sqrt(variance),
     clippedHighlights: clipH / count,
     clippedShadows: clipS / count,

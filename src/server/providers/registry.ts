@@ -4,9 +4,11 @@ import { geminiAdapter } from './gemini';
 import { kimiAdapter } from './kimi';
 import { openaiAdapter } from './openai';
 import { openaiCompatibleAdapter } from './openaiCompatible';
+import { openrouterAdapter } from './openrouter';
 import { configError, type Env, type ProviderAdapter, type ResolvedConfig } from './types';
 
 export const ADAPTERS: Record<Exclude<ProviderId, 'local'>, ProviderAdapter> = {
+  openrouter: openrouterAdapter,
   openai: openaiAdapter,
   anthropic: anthropicAdapter,
   gemini: geminiAdapter,
@@ -14,7 +16,7 @@ export const ADAPTERS: Record<Exclude<ProviderId, 'local'>, ProviderAdapter> = {
   'openai-compatible': openaiCompatibleAdapter,
 };
 
-export const PROVIDER_IDS: ProviderId[] = ['openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local'];
+export const PROVIDER_IDS: ProviderId[] = ['openrouter', 'openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local'];
 
 export const LOCAL_INFO: ProviderInfo = {
   id: 'local',

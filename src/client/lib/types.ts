@@ -29,7 +29,8 @@ export interface Photo {
   id: string;
   /** Insertion order within the batch. */
   order: number;
-  file: File;
+  /** Full-resolution source: the original file, or its converted JPEG for HEIC/TIFF etc. */
+  file: Blob;
   name: string;
   /** Oriented full-resolution size. */
   width: number;
@@ -67,6 +68,7 @@ export interface BackgroundSpec {
 
 export interface BackgroundState {
   mode: BackgroundMode;
+  adaptiveBlur?: boolean;
   color: string;
   color2: string;
   blurAmount: number;

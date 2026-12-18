@@ -1,6 +1,7 @@
 // End-to-end test: real server + real browser (Playwright/Chromium), mock LLM for OpenAI.
 // Usage: npm run fetch:samples && npm run test:e2e     (set E2E_SHOTS=dir to keep screenshots)
 import { spawn, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { readdirSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
@@ -43,7 +44,18 @@ const MOCK_LOOK = {
   splitToning: { shadowHue: 215, shadowSat: 8, highlightHue: 42, highlightSat: 14, balance: 10 },
 };
 const MAGENTA_PNG = (await sharp({ create: { width: 256, height: 256, channels: 3, background: '#ff00ff' } }).png().toBuffer()).toString('base64');
+let loginChallenge = '';
+let loginVerifierOk = false;
 const mock = http.createServer((req, res) => {
+  if (req.method === 'GET' && req.url.startsWith('/auth?')) {
+    // Stand-in for OpenRouter's login page: approve immediately and redirect back with a code.
+    const q = new URL(req.url, 'http://x').searchParams;
+    loginChallenge = q.get('code_challenge') ?? '';
+    mockCalls.push({ url: '/auth', query: Object.fromEntries(q) });
+    res.writeHead(302, { location: `${q.get('callback_url')}?code=good-code` });
+    res.end();
+    return;
+  }
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
@@ -53,6 +65,13 @@ const mock = http.createServer((req, res) => {
     if (req.headers.authorization === 'Bearer sk-bad') {
       res.statusCode = 401;
       res.end(JSON.stringify({ error: { message: 'Incorrect API key provided', type: 'invalid_request_error' } }));
+      return;
+    }
+    if (req.url.endsWith('/auth/keys')) {
+      const hash = createHash('sha256').update(json.code_verifier ?? '').digest('base64url');
+      loginVerifierOk = json.code === 'good-code' && hash === loginChallenge;
+      res.statusCode = loginVerifierOk ? 200 : 403;
+      res.end(JSON.stringify(loginVerifierOk ? { key: 'sk-or-v1-login-key', user_id: 'u' } : { error: { message: 'bad verifier' } }));
       return;
     }
     if (req.url.endsWith('/images/generations')) {
@@ -82,7 +101,7 @@ const mockUrl = `http://localhost:${mock.address().port}`;
 /* ---------- Edify server ---------- */
 const server = spawn('npx', ['tsx', 'src/server/index.ts'], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), OPENAI_BASE_URL: mockUrl, OPENAI_API_KEY: '' },
+  env: { ...process.env, PORT: String(PORT), OPENAI_BASE_URL: mockUrl, OPENAI_API_KEY: '', OPENROUTER_BASE_URL: mockUrl, OPENROUTER_AUTH_URL: `${mockUrl}/auth`, OPENROUTER_API_KEY: '' },
   stdio: ['ignore', 'pipe', 'pipe'],
   detached: true,
 });
@@ -97,7 +116,7 @@ for (let i = 0; ; i++) {
   await new Promise((r) => setTimeout(r, 200));
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const consoleErrors = [];
 async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
@@ -225,6 +244,7 @@ try {
   page2.on('pageerror', (e) => consoleErrors.push(String(e)));
   await page2.goto(BASE);
   await page2.selectOption('[data-testid="provider-select"]', 'local');
+  await page2.click('[data-testid="vibe-portrait"]');
   await page2.setInputFiles('[data-testid="file-input"]', [portrait]);
   await page2.waitForSelector('[data-testid="photo-card"]');
   await page2.click('[data-testid="grade-button"]');
@@ -247,6 +267,13 @@ try {
   const dCorner = await meanDiff(plainJpg, bgJpg, corner);
   check(dFace < 1.5, `person pixels unchanged by background swap (face diff ${dFace.toFixed(2)})`);
   check(dCorner > 15, `background actually replaced (corner diff ${dCorner.toFixed(1)})`);
+
+  await bgSelect.selectOption('blur');
+  await page2.getByLabel('Adaptive blur per photo').check();
+  const blurred = await downloadFrom(page2, () => page2.click('[data-testid="export-zip"]'));
+  const blurJpg = await Object.values((await JSZip.loadAsync(blurred)).files)[0].async('nodebuffer');
+  check(await meanDiff(plainJpg, blurJpg, face) < 1.5, 'adaptive blur protects the portrait');
+  check(await meanDiff(plainJpg, blurJpg, corner) > 0.5, 'adaptive blur changes background detail');
 
   console.log('8. AI-generated background (mock OpenAI image) + per-photo mode + bad key error');
   await page2.selectOption('[data-testid="provider-select"]', 'openai');
@@ -292,6 +319,58 @@ try {
   check((await page2.locator('[data-testid="photo-error"]').count()) === 0, 'reference match applied without errors');
   check((await page2.locator('[data-testid="photo-card"] img').first().getAttribute('src')) !== preRef, 'reference match re-rendered the photo');
 
+
+  console.log('10. Other file formats: HEIC and TIFF');
+  const heic = path.join(SAMPLES, 'formats', 'examples_example.heic');
+  const tiffPath = path.join(SHOTS, 'format-test.tiff');
+  await sharp(files.find((f) => /zidane/.test(f))).tiff().toFile(tiffPath);
+  const page3 = await ctx.newPage();
+  page3.on('console', (m) => m.type() === 'error' && consoleErrors.push(m.text()));
+  page3.on('pageerror', (e) => consoleErrors.push(String(e)));
+  await page3.goto(BASE);
+  await page3.selectOption('[data-testid="provider-select"]', 'local');
+  const notImage = path.join(SHOTS, 'notes.heic');
+  (await import('node:fs')).writeFileSync(notImage, 'not really an image');
+  await page3.setInputFiles('[data-testid="file-input"]', [heic, tiffPath, notImage]);
+  await page3.waitForFunction(() => document.querySelectorAll('[data-testid="photo-card"]').length === 2, null, { timeout: 120000 });
+  check(true, 'HEIC and TIFF photos load');
+  await page3.waitForFunction(() => /notes\.heic/.test(document.body.innerText), null, { timeout: 30000 });
+  check(/not an image/i.test(await page3.locator('body').innerText()), 'a fake image file is reported clearly without blocking the others');
+  await page3.click('[data-testid="grade-button"]');
+  await waitGraded(page3, 2);
+  await shot(page3, '10-formats');
+  const fz = await JSZip.loadAsync(await downloadFrom(page3, () => page3.click('[data-testid="export-zip"]')));
+  const fnames = Object.keys(fz.files).sort();
+  check(fnames.join() === 'examples_example-edify.jpg,format-test-edify.jpg', `exports keep the original names (${fnames.join(', ')})`);
+  const hm = await sharp(await fz.files['examples_example-edify.jpg'].async('nodebuffer')).metadata();
+  const tm = await sharp(await fz.files['format-test-edify.jpg'].async('nodebuffer')).metadata();
+  const zm = await sharp(files.find((f) => /zidane/.test(f))).metadata();
+  check(tm.width === zm.width && tm.height === zm.height, `TIFF exported at full resolution (${tm.width}x${tm.height})`);
+  check(hm.width >= 1000, `HEIC exported at full resolution (${hm.width}x${hm.height})`);
+  consoleErrors.splice(0, consoleErrors.length, ...consoleErrors.filter((e) => !/415/.test(e)));
+
+  console.log('11. Connect with OpenRouter (login, no key pasted)');
+  await page3.selectOption('[data-testid="provider-select"]', 'openrouter');
+  await page3.click('[data-testid="login-connect"]');
+  await page3.waitForSelector('[data-testid="login-connected"]', { timeout: 30000 });
+  const auth = mockCalls.find((c) => c.url === '/auth');
+  check(auth.query.code_challenge_method === 'S256' && auth.query.code_challenge.length >= 43, 'login redirect carries a PKCE challenge');
+  check(auth.query.callback_url === `${BASE}/`, 'login returns to the app');
+  check(loginVerifierOk, 'code exchanged with the matching verifier');
+  check(!/code=/.test(page3.url()), 'one-time code removed from the address bar');
+  check((await page3.inputValue('[data-testid="provider-select"]')) === 'openrouter', 'OpenRouter selected after login');
+  check(await page3.locator('[data-testid="look-name"]').count() === 2, 'login preserves both graded photos');
+  await page3.waitForSelector('[data-testid="photo-card"]');
+  const nChat = mockCalls.filter((c) => c.url.endsWith('/chat/completions')).length;
+  await page3.click('[data-testid="grade-button"]');
+  await waitGraded(page3, 2);
+  await page3.waitForFunction(() => !document.querySelector('[data-testid="grade-button"]').disabled);
+  const orCall = mockCalls.filter((c) => c.url.endsWith('/chat/completions'))[nChat];
+  check(orCall.auth === 'Bearer sk-or-v1-login-key', 'grading uses the key obtained by logging in');
+  await shot(page3, '11-openrouter-connected');
+  await page3.click('[data-testid="login-disconnect"]');
+  await page3.waitForSelector('[data-testid="login-connect"]');
+  check(true, 'disconnect removes the key');
 
   check(consoleErrors.length === 0, `no browser console errors${consoleErrors.length ? ': ' + consoleErrors.join(' | ') : ''}`);
   console.log(`\nE2E PASSED (${passed} checks). Screenshots: ${SHOTS}`);

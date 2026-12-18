@@ -5,12 +5,12 @@
  * Full-resolution exports decode the original File here, off the UI thread.
  */
 import { applyGrade, buildBase, decodeToPixels, encodeJpeg } from './pipeline';
-import type { RGBAImage } from '../../shared/engine';
+import { computeColorStats, type RGBAImage } from '../../shared/engine';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const sources = new Map<string, { key: string; base: RGBAImage }>();
+const sources = new Map<string, { key: string; base: RGBAImage; stats?: ReturnType<typeof computeColorStats> }>();
 
 function reply(msg: WorkerResponse): void {
   self.postMessage(msg);
@@ -22,14 +22,14 @@ async function handle(msg: WorkerRequest): Promise<void> {
       let entry = sources.get(msg.photoId);
       if (msg.source) {
         const base = await buildBase(msg.source.image, msg.source.background);
-        entry = { key: msg.sourceKey, base };
+        entry = { key: msg.sourceKey, base, stats: msg.source.background ? computeColorStats(msg.source.image) : undefined };
         sources.set(msg.photoId, entry);
       }
       if (!entry || entry.key !== msg.sourceKey) {
         reply({ jobId: msg.jobId, ok: false, error: 'Source not cached', code: 'no-source' });
         return;
       }
-      const graded = applyGrade(entry.base, msg.params, { reference: msg.reference, seed: msg.seed });
+      const graded = applyGrade(entry.base, msg.params, { sourceStats: entry.stats, reference: msg.reference, seed: msg.seed });
       const blob = await encodeJpeg(graded, 0.9);
       reply({ jobId: msg.jobId, ok: true, blob, width: graded.width, height: graded.height });
       return;
@@ -42,9 +42,10 @@ async function handle(msg: WorkerRequest): Promise<void> {
       } finally {
         bmp.close();
       }
+      const sourceStats = msg.background && msg.reference ? computeColorStats(img) : undefined;
       const base = await buildBase(img, msg.background);
       img = undefined as unknown as RGBAImage;
-      const graded = applyGrade(base, msg.params, { reference: msg.reference, seed: msg.seed });
+      const graded = applyGrade(base, msg.params, { sourceStats, reference: msg.reference, seed: msg.seed });
       const blob = await encodeJpeg(graded, msg.quality);
       reply({ jobId: msg.jobId, ok: true, blob, width: graded.width, height: graded.height });
       return;

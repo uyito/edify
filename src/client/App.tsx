@@ -18,7 +18,8 @@ import {
   base64ToBlob,
   bitmapToPixels,
   blobToBase64,
-  decodeFile,
+  FORMATS_LABEL,
+  openImage,
   decodeMaskPng,
   downloadBlob,
   exportName,
@@ -37,7 +38,7 @@ const newId = () => `p${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 let orderCounter = 0;
 
 async function createPhoto(file: File, order: number): Promise<Photo> {
-  const bmp = await decodeFile(file);
+  const { bitmap: bmp, source } = await openImage(file);
   let width: number;
   let height: number;
   let preview;
@@ -55,7 +56,7 @@ async function createPhoto(file: File, order: number): Promise<Photo> {
   return {
     id,
     order,
-    file,
+    file: source,
     name: file.name,
     width,
     height,
@@ -68,11 +69,28 @@ async function createPhoto(file: File, order: number): Promise<Photo> {
   };
 }
 
+const maskCoverage = new WeakMap<NonNullable<Photo['mask']>, number>();
+
+function blurFor(p: Photo, bg: BackgroundState) {
+  if (!bg.adaptiveBlur) return bg.blurAmount;
+  const grade = p.look?.params;
+  if (!grade?.backgroundBlur || !p.mask) return 0;
+  // Reject empty and near-full masks so a missed subject never blurs the whole frame.
+  let fraction = maskCoverage.get(p.mask);
+  if (fraction === undefined) {
+    let subject = 0;
+    for (const alpha of p.mask.data) if (alpha > 127) subject++;
+    fraction = subject / p.mask.data.length;
+    maskCoverage.set(p.mask, fraction);
+  }
+  return fraction > .03 && fraction < .92 ? grade.backgroundBlur * grade.intensity / 100 : 0;
+}
+
 function sourceKeyFor(p: Photo, bg: BackgroundState): string {
   if (bg.mode === 'none' || !p.mask) return 'plain';
   switch (bg.mode) {
     case 'blur':
-      return `blur:${bg.blurAmount}`;
+      return blurFor(p, bg) ? `blur:${blurFor(p, bg)}` : 'plain';
     case 'color':
       return `color:${bg.color}`;
     case 'gradient':
@@ -90,7 +108,7 @@ function bgSpecFor(p: Photo, bg: BackgroundState): BackgroundSpec | undefined {
     mode: bg.mode,
     color: bg.color,
     color2: bg.color2,
-    blurAmount: bg.blurAmount,
+    blurAmount: blurFor(p, bg),
     image: bg.mode === 'image' ? bg.uploaded?.blob : bg.mode === 'ai' ? bg.generated?.blob : undefined,
     mask: p.mask,
   };
@@ -171,6 +189,7 @@ export function App() {
   const [dragOver, setDragOver] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
+
   const photosRef = useRef(photos);
   photosRef.current = photos;
   const bgRef = useRef(bg);
@@ -239,7 +258,7 @@ export function App() {
         `Skipped ${rejected.length} file${rejected.length === 1 ? '' : 's'} (${rejected
           .slice(0, 3)
           .map((f) => f.name)
-          .join(', ')}${rejected.length > 3 ? '…' : ''}). Edify accepts JPG, PNG and WebP.`,
+          .join(', ')}${rejected.length > 3 ? '…' : ''}). Edify accepts image files: ${FORMATS_LABEL}.`,
       );
     }
     if (!take.length) return;
@@ -247,19 +266,24 @@ export function App() {
     importingRef.current += take.length;
     setImporting((n) => n + take.length);
     const failed: string[] = [];
+    const reasons = new Set<string>();
     const orders = take.map(() => orderCounter++);
     await runLimited(take, 3, async (file, i) => {
       try {
         const photo = await createPhoto(file, orders[i]);
         setPhotos((ps) => [...ps, photo].sort((a, b) => a.order - b.order));
-      } catch {
+      } catch (err) {
         failed.push(file.name);
+        reasons.add(errorMessage(err));
       } finally {
         importingRef.current--;
         setImporting((n) => n - 1);
       }
     });
-    if (failed.length) setNotice(`Couldn't read ${failed.join(', ')}. The file may be corrupted or in an unsupported format.`);
+    if (failed.length) {
+      const why = [...reasons].filter((r) => /RAW|server|not an image|convert/i.test(r)).join(' ');
+      setNotice(`Couldn't read ${failed.join(', ')}. ${why || 'The file may be corrupted or in an unsupported format.'}`);
+    }
   }, []);
 
   const removePhoto = useCallback((id: string) => {
@@ -628,7 +652,7 @@ export function App() {
     setRefLoading(true);
     setRefError(null);
     try {
-      const bmp = await decodeFile(f);
+      const { bitmap: bmp } = await openImage(f);
       const px = bitmapToPixels(bmp, 512);
       bmp.close();
       const stats = computeColorStats(px);
@@ -644,11 +668,17 @@ export function App() {
     }
   }, []);
 
-  const onBgUpload = useCallback((f: File) => {
-    setBg((b) => {
-      if (b.uploaded) URL.revokeObjectURL(b.uploaded.url);
-      return { ...b, uploaded: { blob: f, url: URL.createObjectURL(f), name: f.name } };
-    });
+  const onBgUpload = useCallback(async (f: File) => {
+    try {
+      const { bitmap, source } = await openImage(f);
+      bitmap.close();
+      setBg((b) => {
+        if (b.uploaded) URL.revokeObjectURL(b.uploaded.url);
+        return { ...b, uploaded: { blob: source, url: URL.createObjectURL(source), name: f.name } };
+      });
+    } catch (err) {
+      setNotice(`Couldn't read ${f.name}. ${errorMessage(err)}`);
+    }
   }, []);
 
   const onGenerateBg = useCallback(async () => {

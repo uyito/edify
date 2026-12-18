@@ -2,16 +2,55 @@
 import type { MaskData, Pixels } from './types';
 
 export const PREVIEW_MAX_EDGE = 1024;
-export const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-export const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
+// Phones often report HEIC with an empty MIME type, so extensions are listed too.
+const IMAGE_EXT = /\.(jpe?g|jfif|png|webp|gif|avif|bmp|svg|ico|heic|heif|tiff?|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i;
+export const ACCEPT_ATTR = 'image/*,.heic,.heif,.tif,.tiff,.avif,.bmp,.gif,.svg,.jfif,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2';
+export const FORMATS_LABEL = 'JPEG, PNG, WebP, HEIC/HEIF, TIFF, AVIF, GIF, BMP, SVG and embedded RAW previews';
 
 export function isAcceptedFile(f: File): boolean {
-  if (ACCEPTED_TYPES.includes(f.type)) return true;
-  return /\.(jpe?g|png|webp)$/i.test(f.name);
+  return f.type.startsWith('image/') || IMAGE_EXT.test(f.name);
 }
 
 export function decodeFile(file: Blob): Promise<ImageBitmap> {
   return createImageBitmap(file, { imageOrientation: 'from-image' });
+}
+
+/** Asks the Edify server to convert a format this browser can't decode (HEIC, TIFF...) to JPEG. */
+async function convertOnServer(file: Blob, raw = false): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(raw ? '/api/convert?raw=1' : '/api/convert', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+  } catch {
+    throw new Error("This format needs the Edify server to convert it, and the server can't be reached.");
+  }
+  if (!res.ok) {
+    let msg = `Could not convert this file (${res.status}).`;
+    try {
+      const j = (await res.json()) as { error?: string };
+      if (j.error) msg = j.error;
+    } catch {
+      /* keep default */
+    }
+    throw new Error(msg);
+  }
+  return res.blob();
+}
+
+/**
+ * Opens any supported image. Formats the browser can't decode are converted by the server first.
+ * `source` is the blob to use from now on (the original file, or its converted JPEG).
+ */
+export async function openImage(file: Blob): Promise<{ bitmap: ImageBitmap; source: Blob }> {
+  if (file instanceof File && /[.](cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i.test(file.name)) {
+    const source = await convertOnServer(file, true);
+    return { bitmap: await decodeFile(source), source };
+  }
+  try {
+    return { bitmap: await decodeFile(file), source: file };
+  } catch {
+    const source = await convertOnServer(file);
+    return { bitmap: await decodeFile(source), source };
+  }
 }
 
 export function fitWithin(w: number, h: number, maxEdge: number): { width: number; height: number } {

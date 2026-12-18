@@ -3,7 +3,7 @@ import { DEFAULT_LUT_SIZE, buildLut } from './lut';
 
 /**
  * Adobe / DaVinci Resolve compatible .cube text of the colour part of the grade
- * (includes the intensity mix; excludes grain and vignette, which are spatial).
+ * (includes the intensity mix; excludes blur, sharpening, grain and vignette, which are spatial).
  * Reference matching only applies when `opts.srcStats` (Lab stats of the image the
  * LUT is meant for) is supplied; otherwise the reference is ignored.
  */

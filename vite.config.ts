@@ -7,7 +7,8 @@ export default defineConfig({
   build: { outDir: '../../dist/client', emptyOutDir: true },
   worker: { format: 'es' },
   server: {
-    port: 5173,
+    port: 3000,
+    strictPort: true,
     proxy: { '/api': 'http://localhost:8787' },
   },
 });

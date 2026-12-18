@@ -1,3 +1,4 @@
+import { faceLight } from './yunet/light';
 /** Orchestrates a batch analysis: per-photo (parallel) or unified (one request for the set). */
 import sharp from 'sharp';
 import { computeImageStats } from '../shared/engine/index';
@@ -137,25 +138,37 @@ function finish(provider: AnalyzeRequest['provider']['provider'], model: string,
 async function analyzeLocal(req: AnalyzeRequest): Promise<AnalyzeOutcome> {
   const results: PhotoAnalysis[] = [];
   const errors: AnalyzeResponse['errors'] = [];
-  const perImage: { id: string; a: ReturnType<typeof localAnalyze> }[] = [];
+  const perImage: { id: string; stats: ImageStats }[] = [];
   for (const img of req.images) {
     try {
       const stats = img.stats ?? (await statsFromBase64(img.jpegBase64));
-      perImage.push({ id: img.id, a: localAnalyze(stats, req.vibe, req.notes) });
+      // Optional metering must never block grading on an unsupported runtime.
+      const faceLuma = await faceLight(Buffer.from(stripDataPrefix(img.jpegBase64), 'base64')).catch(() => undefined);
+      perImage.push({ id: img.id, stats: { ...stats, faceLuma } });
     } catch (err) {
       errors.push({ id: img.id, message: `Could not read this image: ${(err as Error)?.message ?? String(err)}` });
     }
   }
+  let scene: ImageStats | undefined;
   if (req.mode === 'unified' && perImage.length > 1) {
-    // Shared creative look from the first image; each photo keeps its own technical corrections.
-    const ref = perImage[0].a;
-    for (const { id, a } of perImage) {
-      const p: GradeParams = structuredClone(ref.params);
-      for (const k of TECH_KEYS) p[k] = a.params[k];
-      results.push(toAnalysis(id, ref as unknown as Record<string, unknown>, sanitizeParams(p)));
-    }
-  } else {
-    for (const { id, a } of perImage) results.push(toAnalysis(id, a as unknown as Record<string, unknown>, sanitizeParams(a.params)));
+    // Component medians prevent a single flash or dark opener setting the look.
+    const median = (read: (s: ImageStats) => number) => {
+      const values = perImage.map(({ stats }) => read(stats)).sort((a, b) => a - b);
+      const mid = Math.floor(values.length / 2);
+      return (values[mid] + values[Math.floor((values.length - 1) / 2)]) / 2;
+    };
+    scene = {
+      faceLuma: perImage.filter(({ stats }) => stats.faceLuma !== undefined).length > perImage.length / 2
+        ? median(s => s.faceLuma ?? s.meanLuma) : undefined,
+      meanLuma: median(s => s.meanLuma), meanSat: median(s => s.meanSat),
+      lumaStd: median(s => s.lumaStd), clippedHighlights: median(s => s.clippedHighlights),
+      clippedShadows: median(s => s.clippedShadows),
+      meanRgb: [median(s => s.meanRgb[0]), median(s => s.meanRgb[1]), median(s => s.meanRgb[2])],
+    };
+  }
+  for (const { id, stats } of perImage) {
+    const a = localAnalyze(stats, req.vibe, req.notes, scene);
+    results.push(toAnalysis(id, { ...a }, a.params));
   }
   return finish('local', 'edify-local', results, errors);
 }

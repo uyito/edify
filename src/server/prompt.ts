@@ -1,3 +1,5 @@
+import model from '../shared/exposure-model.json';
+import { estimateExposure } from '../shared/exposure';
 /**
  * Prompts for the LLM colorist + robust JSON extraction.
  * The model only ever returns grading PARAMETERS; it never edits pixels.
@@ -23,6 +25,12 @@ export const VIBE_GUIDANCE: Record<VibeId, string> = {
   event:
     'Event / party: vibrant, clean and punchy. Correct the usual flash or tungsten problems first (white balance, blown highlights, dark backgrounds), ' +
     'then moderate contrast and vibrance, clean neutral whites, natural skin (skinProtect ~60-80).',
+  birthday: 'Birthday party. Preserve candlelight and cake whites. Let decorations carry the colour without oversaturating skin.',
+  memorial: 'Funeral or memorial. Use restrained colour and soft contrast. Keep detail in dark clothing and white flowers. Respect the existing mood.',
+  home: 'Interior or architecture. Balance window light with indoor shadows, keep vertical edges crisp and neutral walls neutral. Avoid heavy HDR.',
+  pets: 'Pet portrait. Preserve coat colour, lift dark fur and keep eyes crisp. Avoid person-mask blur.',
+  wildlife: 'Wildlife. Protect feathers and fur, keep habitat colours plausible, and sharpen detail only if noise is low.',
+  nature: 'Landscape. Keep cloud and water detail, open foreground shadows and avoid neon greens or over-blue skies.',
   portrait:
     'Portrait: natural and skin-first. Accurate, pleasing skin tones (skinProtect 70-95), gentle contrast, soft shadow lift, ' +
     'subtle warmth if flattering, restrained saturation, light vignette at most.',
@@ -70,10 +78,17 @@ const PARAM_DOC = `GradeParams (every number is plain JSON number; 0 = no change
 - splitToning: { shadowHue (0..360), shadowSat (0..100), highlightHue (0..360), highlightSat (0..100), balance (-100..100, negative favours shadows, positive favours highlights) }.
   Hues: 0 red, 30 orange, 45 amber/gold, 60 yellow, 120 green, 180 cyan, 210 teal-blue, 240 blue, 280 purple, 300 magenta, 330 pink. Sat 0 = off; 5-20 subtle, 20-40 strong.
 - monochrome (true/false): converts to black and white after all colour operations.
+- sharpness (0..100): edge contrast. Try 10-20 for clean portraits, 20-35 for fur or architecture, 0 for noisy night shots.
+- backgroundBlur (0..100): optional suggestion for person-mask blur. 10-25 for a distracting background behind a clear portrait. Use 0 for groups, animals, scenery, already blurred backgrounds or important context. Applied only when adaptive blur is enabled.
 - grain (${range('grain')}): film grain. 0 = none, 10-20 subtle, 30+ strong.
 - vignette (${range('vignette')}): negative darkens edges, positive lightens them. -10..-25 is a gentle focus vignette.
 - skinProtect (${range('skinProtect')}): keeps skin tones close to natural when grading hard. Use 60-90 whenever people are visible; default ${DEFAULT_PARAMS.skinProtect}.
 - intensity (${range('intensity')}): global mix between original (0) and full grade (100). Normally 100; lower it only to soften an otherwise good look.`;
+
+const gallery = Object.entries(model.profiles)
+  .filter(([name]) => name !== 'stock')
+  .map(([name, p]) => name + ' (n=' + p.count + '): ' + p.medians.join('/'))
+  .join(', ');
 
 export function buildSystemPrompt(): string {
   return `You are a world-class professional colorist and photo retoucher who grades photos for weddings, events, editorial and commercial clients.
@@ -88,6 +103,17 @@ How to grade, in order:
 2. Correct them first: exposure, temperature/tint to neutralise casts (judge from whites, greys and skin), highlights negative to recover bright areas, shadows positive to open crushed areas, whites/blacks to set the range.
 3. Then add the creative look requested by the vibe: contrast, vibrance/saturation, split toning, fade, grain, vignette, monochrome.
 4. Protect people: when people are visible keep skin natural and flattering (skinProtect 60-90, avoid pushing skin orange, green or magenta).
+
+Reference gallery medians for encoded luminance / luminance standard deviation / saturation (0..1):
+${gallery}.
+Use the closest subject and lighting as context only. These are small samples of finished images, never slider values or targets. Memorial references show planning and family details. Cinematic examples use atmospheric light. Trust this photo over the gallery.
+
+Occasion and lighting checks (also apply in Auto):
+- Respect explicit style notes. Identify the light on the people before choosing the look. Keep the same skin tone across the set, allowing for the actual light. Never force every complexion or frame to the same brightness.
+- Weddings: preserve texture in white lace, saturated embroidery, dark suits and gold jewellery. For a bright ceremony try exposure 0, highlights -20 to -35, whites near 0. In a dim reception keep deep blacks and pools of warm light. Avoid layering amber toning over tungsten.
+- Birthdays, graduations and parties: preserve cake icing and flash-lit faces. With bright balloons or vivid clothing start saturation at 0 and vibrance at 0 to 10. With candles or stage lights keep the glow, lift shadows gently and avoid blanket exposure increases. Use neutral objects near faces to judge mixed light.
+- Clipped highlights measure ANY RGB channel. A red outfit may trigger this. Check the preview before lowering exposure. Fully clipped detail cannot be restored. Avoid stacking contrast, whites and exposure when highlights are already bright.
+- In unified batches use representative frames for the look. Match skin and neutral fabrics with per-image corrections, keeping night scenes darker than daylight. Check the combined look plus offsets for each frame.
 
 Rules:
 - Use subtle-to-moderate values (most sliders within about +/-40, exposure within +/-1) unless the vibe clearly calls for something bold (e.g. rave, black & white, retro).
@@ -114,6 +140,9 @@ export function describeStats(stats: ImageStats | undefined): string {
   try {
     const [r, g, b] = stats.meanRgb;
     const cast: string[] = [];
+    const estimate = estimateExposure(stats);
+    const exposure = Number.isFinite(estimate) ? ` Exposure model hint ${estimate.toFixed(2)} EV (ignore if intentional lighting).` : '';
+    const center = stats.centerLuma === undefined ? '' : ` Centre luminance ${stats.centerLuma.toFixed(2)} (may be background).`;
     if (r - b > 0.06) cast.push('warm/orange');
     if (b - r > 0.06) cast.push('cool/blue');
     if (g - (r + b) / 2 > 0.04) cast.push('green');
@@ -122,18 +151,18 @@ export function describeStats(stats: ImageStats | undefined): string {
       `Measured stats (hints; trust your eyes if they disagree): mean luminance ${stats.meanLuma.toFixed(2)} (0..1, ~0.45-0.5 is balanced), ` +
       `luminance std ${stats.lumaStd.toFixed(2)} (low = flat), clipped highlights ${pct(stats.clippedHighlights)}, ` +
       `clipped shadows ${pct(stats.clippedShadows)}, mean saturation ${stats.meanSat.toFixed(2)}, ` +
-      `mean RGB [${r.toFixed(2)}, ${g.toFixed(2)}, ${b.toFixed(2)}]${cast.length ? ` (possible ${cast.join(' + ')} cast)` : ''}.`
+      `mean RGB [${r.toFixed(2)}, ${g.toFixed(2)}, ${b.toFixed(2)}]${cast.length ? ` (possible ${cast.join(' + ')} cast)` : ''}.${center}${exposure}`
     );
   } catch {
     return '';
   }
 }
 
-const PARAMS_SHAPE = `{"exposure":0,"contrast":0,"highlights":0,"shadows":0,"whites":0,"blacks":0,"temperature":0,"tint":0,"vibrance":0,"saturation":0,"fade":0,"splitToning":{"shadowHue":220,"shadowSat":0,"highlightHue":40,"highlightSat":0,"balance":0},"monochrome":false,"grain":0,"vignette":0,"skinProtect":50,"intensity":100}`;
+const PARAMS_SHAPE = `{"exposure":0,"contrast":0,"highlights":0,"shadows":0,"whites":0,"blacks":0,"temperature":0,"tint":0,"vibrance":0,"saturation":0,"fade":0,"splitToning":{"shadowHue":220,"shadowSat":0,"highlightHue":40,"highlightSat":0,"balance":0},"monochrome":false,"sharpness":0,"backgroundBlur":0,"grain":0,"vignette":0,"skinProtect":50,"intensity":100}`;
 
 export function buildPerPhotoPrompt(vibe: VibeId, notes: string | undefined, stats?: ImageStats): string {
   const s = describeStats(stats);
-  return `Grade this photo.
+  return `Grade this photo independently. Judge face exposure separately from the background. Lift shadows for backlit faces while protecting the sky. Include only numeric filter settings and the required metadata.
 Vibe: ${vibeLabel(vibe)}. ${VIBE_GUIDANCE[vibe] ?? VIBE_GUIDANCE.auto}${notesBlock(notes)}
 ${s ? `${s}\n` : ''}
 Return JSON exactly in this shape (values are examples of the format only):

@@ -3,7 +3,7 @@ import type { AppSettings, ProviderSettings } from './types';
 
 const KEY = 'edify.settings.v1';
 
-const PROVIDER_IDS: ProviderId[] = ['openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local'];
+const PROVIDER_IDS: ProviderId[] = ['openrouter', 'openai', 'anthropic', 'gemini', 'kimi', 'openai-compatible', 'local'];
 
 export function defaultSettings(): AppSettings {
   return {
