@@ -1,7 +1,7 @@
-import type { GradeParams, ReferenceMatch } from '../types';
+import type { ColorStats, GradeParams, ReferenceMatch } from '../types';
 import { isColorIdentity } from './colorGrade';
 import { DEFAULT_LUT_SIZE, applyLut, buildLutFromTransfer, resolveTransfer } from './lut';
-import { applyGrain, applyVignette } from './spatial';
+import { sharpen, applyGrain, applyVignette } from './spatial';
 import { computeColorStats } from './stats';
 import type { RGBAImage } from './types';
 
@@ -17,7 +17,7 @@ import type { RGBAImage } from './types';
 export function applyGrade(
   img: RGBAImage,
   params: GradeParams,
-  opts: { reference?: ReferenceMatch; seed?: number } = {},
+  opts: { sourceStats?: ColorStats; reference?: ReferenceMatch; seed?: number } = {},
 ): RGBAImage {
   const { width, height } = img;
   const out = new Uint8ClampedArray(img.data);
@@ -27,12 +27,13 @@ export function applyGrade(
 
   const transfer =
     opts.reference && opts.reference.strength > 0
-      ? resolveTransfer(opts.reference, computeColorStats(img))
+      ? resolveTransfer(opts.reference, opts.sourceStats ?? computeColorStats(img))
       : null;
   if (!isColorIdentity(params, transfer)) {
     const lut = buildLutFromTransfer(params, transfer, DEFAULT_LUT_SIZE);
     applyLut(img, lut, DEFAULT_LUT_SIZE, out);
   }
+  if (params.sharpness > 0) sharpen(out, width, height, params.sharpness * intensity / 100);
   const vig = Math.min(1, Math.max(-1, (Number(params.vignette) || 0) / 100)) * intensity;
   if (vig !== 0) applyVignette(out, width, height, vig);
   const grain = Math.min(1, Math.max(0, (Number(params.grain) || 0) / 100)) * intensity;

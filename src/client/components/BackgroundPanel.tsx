@@ -59,17 +59,24 @@ export function BackgroundPanel(p: Props) {
 
           {bg.mode === 'blur' && (
             <>
-              <label className="field-label" htmlFor={`${id}-blur`}>
-                Blur amount <span className="val">{bg.blurAmount}</span>
+              <label>
+                <input type="checkbox" checked={!!bg.adaptiveBlur}
+                  onChange={(e) => p.onChange({ adaptiveBlur: e.target.checked })} />
+                Adaptive blur per photo
               </label>
-              <input
-                id={`${id}-blur`}
-                type="range"
-                min={5}
-                max={100}
-                value={bg.blurAmount}
-                onChange={(e) => p.onChange({ blurAmount: Number(e.target.value) })}
-              />
+              {bg.adaptiveBlur ? <p className="hint">Uses each photo’s blur setting when a person is detected. Adjust it in Fine Tune.</p> : <>
+                <label className="field-label" htmlFor={`${id}-blur`}>
+                  Blur amount <span className="val">{bg.blurAmount}</span>
+                </label>
+                <input
+                  id={`${id}-blur`}
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={bg.blurAmount}
+                  onChange={(e) => p.onChange({ blurAmount: Number(e.target.value) })}
+                />
+              </>}
             </>
           )}
 

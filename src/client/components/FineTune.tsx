@@ -37,6 +37,8 @@ const GROUPS: { title: string; items: SliderDef<NumKey>[] }[] = [
   {
     title: 'Effects',
     items: [
+      { key: 'sharpness', label: 'Sharpness' },
+      { key: 'backgroundBlur', label: 'Blur (adaptive mode)' },
       { key: 'fade', label: 'Fade' },
       { key: 'grain', label: 'Grain' },
       { key: 'vignette', label: 'Vignette' },

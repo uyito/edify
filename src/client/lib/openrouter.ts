@@ -1,5 +1,5 @@
 /** "Connect with OpenRouter": OAuth PKCE login so users don't have to paste an API key. */
-const VERIFIER_KEY = 'edify.openrouter.verifier';
+const CHANNEL = 'edify.openrouter.channel';
 
 function base64Url(bytes: Uint8Array): string {
   let s = '';
@@ -21,44 +21,63 @@ async function jsonOrThrow<T>(res: Response, fallback: string): Promise<T> {
   return body as T;
 }
 
-/** Sends the browser to OpenRouter's login page. Resolves only if the redirect could not start. */
-export async function startOpenRouterLogin(): Promise<void> {
+/** Keep the editing tab alive. Only the one-time code crosses windows. */
+export async function startOpenRouterLogin(): Promise<string> {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Login needs a secure page (https or localhost). Paste an OpenRouter key instead.');
   }
-  const { authUrl } = await jsonOrThrow<{ authUrl: string }>(
-    await fetch('/api/openrouter/config'),
-    "Can't reach the Edify server to start the login.",
-  );
-  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(48)));
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  sessionStorage.setItem(VERIFIER_KEY, verifier);
-  const url = new URL(authUrl);
-  url.searchParams.set('callback_url', `${location.origin}/`);
-  url.searchParams.set('code_challenge', base64Url(new Uint8Array(digest)));
-  url.searchParams.set('code_challenge_method', 'S256');
-  location.assign(url.toString());
-}
-
-/** True when this page load is the redirect back from OpenRouter. */
-export function hasPendingOpenRouterLogin(): boolean {
+  const popup = window.open('about:blank', '_blank', 'popup,width=600,height=760');
+  if (!popup) throw new Error('Allow pop-ups for Edify or paste your OpenRouter key.');
+  popup.opener = null;
+  const channelName = CHANNEL + crypto.randomUUID();
+  const channel = new BroadcastChannel(channelName);
   try {
-    return new URLSearchParams(location.search).has('code') && !!sessionStorage.getItem(VERIFIER_KEY);
-  } catch {
-    return false;
+    popup.sessionStorage.setItem(CHANNEL, channelName);
+    const { authUrl } = await jsonOrThrow<{ authUrl: string }>(
+      await fetch('/api/openrouter/config'),
+      "Can't reach the Edify server to start the login.",
+    );
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(48)));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const url = new URL(authUrl);
+    url.searchParams.set('callback_url', `${location.origin}/`);
+    url.searchParams.set('code_challenge', base64Url(new Uint8Array(digest)));
+    url.searchParams.set('code_challenge_method', 'S256');
+    const code = await new Promise<string>((resolve, reject) => {
+      const timer = window.setInterval(() => {
+        if (popup.closed) {
+          clearInterval(timer);
+          reject(new Error('Login cancelled.'));
+        }
+      }, 500);
+      channel.onmessage = ({ data }) => {
+        clearInterval(timer);
+        resolve(data);
+      };
+      popup.location.replace(url.toString());
+    });
+    popup.close();
+    return await exchange(code, verifier);
+  } finally {
+    channel.close();
+    popup.close();
   }
 }
 
-/** Finishes the login after the redirect back: swaps the one-time code for the user's key. */
-export async function completeOpenRouterLogin(): Promise<string> {
-  const params = new URLSearchParams(location.search);
-  const code = params.get('code') ?? '';
-  const codeVerifier = sessionStorage.getItem(VERIFIER_KEY) ?? '';
-  // The code is single-use: clear it from the address bar and storage before anything else.
-  sessionStorage.removeItem(VERIFIER_KEY);
-  params.delete('code');
-  const qs = params.toString();
-  history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+export function returnLoginCode(): boolean {
+  const code = new URLSearchParams(location.search).get('code');
+  if (!code) return false;
+  const name = sessionStorage.getItem(CHANNEL);
+  if (!name) return false;
+  sessionStorage.removeItem(CHANNEL);
+  history.replaceState(null, '', location.pathname);
+  const channel = new BroadcastChannel(name);
+  channel.postMessage(code);
+  channel.close();
+  return true;
+}
+
+async function exchange(code: string, codeVerifier: string): Promise<string> {
   const res = await fetch('/api/openrouter/exchange', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

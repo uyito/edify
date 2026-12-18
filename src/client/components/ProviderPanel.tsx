@@ -75,7 +75,8 @@ export function ProviderPanel({ providers, providersError, value, onChange, onRe
     setBusy('login');
     setResult(null);
     try {
-      await startOpenRouterLogin();
+      setKey(await startOpenRouterLogin());
+      setBusy(null);
     } catch (err) {
       setResult({ ok: false, message: errorMessage(err) });
       setBusy(null);

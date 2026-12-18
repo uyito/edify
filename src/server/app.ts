@@ -4,7 +4,7 @@ import { MAX_BATCH, VIBES, type GenerateBackgroundResponse, type ProviderId, typ
 import { runAnalyze, stripDataPrefix } from './analyze';
 import { listProviders, LOCAL_INFO, resolveProvider } from './providers/registry';
 import { exchangeOpenRouterCode, openRouterAuthUrl } from './providers/openrouter';
-import { convertToJpeg } from './convert';
+import { convertToJpeg, rawPreview } from './convert';
 import { ProviderError, type Env, type ProviderContext } from './providers/types';
 import { getDefaultSegmenter, type Segmenter } from './segmentation/segmenter';
 
@@ -34,6 +34,7 @@ const ExchangeSchema = z.object({ code: z.string().min(1).max(2048), codeVerifie
 const StatsSchema = z
   .object({
     meanLuma: z.number(),
+    centerLuma: z.number().min(0).max(1).optional(),
     lumaStd: z.number(),
     clippedHighlights: z.number(),
     clippedShadows: z.number(),
@@ -133,7 +134,7 @@ export function createApp(opts: AppOptions = {}): express.Express {
       return;
     }
     try {
-      const jpeg = await convertToJpeg(buf);
+      const jpeg = req.query.raw === '1' ? await rawPreview(buf) : await convertToJpeg(buf);
       res.setHeader('content-type', 'image/jpeg');
       res.send(jpeg);
     } catch (err) {

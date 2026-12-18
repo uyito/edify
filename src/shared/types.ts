@@ -35,6 +35,9 @@ export interface GradeParams {
   monochrome: boolean;
   /** 0..100. Film grain amount. */
   grain: number;
+  /** Edge contrast and suggested masked background blur, both 0..100. */
+  sharpness: number;
+  backgroundBlur: number;
   /** -100..100. Negative darkens edges, positive lightens edges. */
   vignette: number;
   /** 0..100. Keeps skin tones close to natural when grading hard. */
@@ -90,6 +93,12 @@ export const VIBES = [
   { id: 'wedding', label: 'Wedding' },
   { id: 'rave', label: 'Rave / Club' },
   { id: 'event', label: 'Event / Party' },
+  { id: 'birthday', label: 'Birthday' },
+  { id: 'memorial', label: 'Funeral / Memorial' },
+  { id: 'home', label: 'Homes / Interiors' },
+  { id: 'pets', label: 'Pets' },
+  { id: 'wildlife', label: 'Wildlife' },
+  { id: 'nature', label: 'Nature' },
   { id: 'portrait', label: 'Portrait' },
   { id: 'travel', label: 'Travel' },
   { id: 'fashion', label: 'Fashion / Editorial' },
@@ -127,6 +136,9 @@ export interface AnalyzeImage {
 export interface ImageStats {
   /** mean luminance 0..1 */
   meanLuma: number;
+  /** Mean of the middle half of the image, a possible backlight cue. */
+  centerLuma?: number;
+  faceLuma?: number;
   /** std-dev of luminance 0..1 */
   lumaStd: number;
   /** fraction of pixels clipped near white / black */

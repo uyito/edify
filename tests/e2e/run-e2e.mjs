@@ -116,7 +116,7 @@ for (let i = 0; ; i++) {
   await new Promise((r) => setTimeout(r, 200));
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const consoleErrors = [];
 async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
@@ -244,6 +244,7 @@ try {
   page2.on('pageerror', (e) => consoleErrors.push(String(e)));
   await page2.goto(BASE);
   await page2.selectOption('[data-testid="provider-select"]', 'local');
+  await page2.click('[data-testid="vibe-portrait"]');
   await page2.setInputFiles('[data-testid="file-input"]', [portrait]);
   await page2.waitForSelector('[data-testid="photo-card"]');
   await page2.click('[data-testid="grade-button"]');
@@ -266,6 +267,13 @@ try {
   const dCorner = await meanDiff(plainJpg, bgJpg, corner);
   check(dFace < 1.5, `person pixels unchanged by background swap (face diff ${dFace.toFixed(2)})`);
   check(dCorner > 15, `background actually replaced (corner diff ${dCorner.toFixed(1)})`);
+
+  await bgSelect.selectOption('blur');
+  await page2.getByLabel('Adaptive blur per photo').check();
+  const blurred = await downloadFrom(page2, () => page2.click('[data-testid="export-zip"]'));
+  const blurJpg = await Object.values((await JSZip.loadAsync(blurred)).files)[0].async('nodebuffer');
+  check(await meanDiff(plainJpg, blurJpg, face) < 1.5, 'adaptive blur protects the portrait');
+  check(await meanDiff(plainJpg, blurJpg, corner) > 0.5, 'adaptive blur changes background detail');
 
   console.log('8. AI-generated background (mock OpenAI image) + per-photo mode + bad key error');
   await page2.selectOption('[data-testid="provider-select"]', 'openai');
@@ -351,11 +359,12 @@ try {
   check(loginVerifierOk, 'code exchanged with the matching verifier');
   check(!/code=/.test(page3.url()), 'one-time code removed from the address bar');
   check((await page3.inputValue('[data-testid="provider-select"]')) === 'openrouter', 'OpenRouter selected after login');
-  await page3.setInputFiles('[data-testid="file-input"]', [files[0]]);
+  check(await page3.locator('[data-testid="look-name"]').count() === 2, 'login preserves both graded photos');
   await page3.waitForSelector('[data-testid="photo-card"]');
   const nChat = mockCalls.filter((c) => c.url.endsWith('/chat/completions')).length;
   await page3.click('[data-testid="grade-button"]');
-  await waitGraded(page3, 1);
+  await waitGraded(page3, 2);
+  await page3.waitForFunction(() => !document.querySelector('[data-testid="grade-button"]').disabled);
   const orCall = mockCalls.filter((c) => c.url.endsWith('/chat/completions'))[nChat];
   check(orCall.auth === 'Bearer sk-or-v1-login-key', 'grading uses the key obtained by logging in');
   await shot(page3, '11-openrouter-connected');

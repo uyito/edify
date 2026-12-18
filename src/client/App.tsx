@@ -29,7 +29,6 @@ import {
 } from './lib/image';
 import { loadSettings, saveSettings, toProviderConfig } from './lib/storage';
 import type { AppSettings, BackgroundSpec, BackgroundState, Photo, ReferenceState } from './lib/types';
-import { completeOpenRouterLogin, hasPendingOpenRouterLogin } from './lib/openrouter';
 import { getPool, runLimited } from './lib/workerPool';
 
 /* ------------------------------------------------------------------ helpers */
@@ -70,11 +69,28 @@ async function createPhoto(file: File, order: number): Promise<Photo> {
   };
 }
 
+const maskCoverage = new WeakMap<NonNullable<Photo['mask']>, number>();
+
+function blurFor(p: Photo, bg: BackgroundState) {
+  if (!bg.adaptiveBlur) return bg.blurAmount;
+  const grade = p.look?.params;
+  if (!grade?.backgroundBlur || !p.mask) return 0;
+  // Reject empty and near-full masks so a missed subject never blurs the whole frame.
+  let fraction = maskCoverage.get(p.mask);
+  if (fraction === undefined) {
+    let subject = 0;
+    for (const alpha of p.mask.data) if (alpha > 127) subject++;
+    fraction = subject / p.mask.data.length;
+    maskCoverage.set(p.mask, fraction);
+  }
+  return fraction > .03 && fraction < .92 ? grade.backgroundBlur * grade.intensity / 100 : 0;
+}
+
 function sourceKeyFor(p: Photo, bg: BackgroundState): string {
   if (bg.mode === 'none' || !p.mask) return 'plain';
   switch (bg.mode) {
     case 'blur':
-      return `blur:${bg.blurAmount}`;
+      return blurFor(p, bg) ? `blur:${blurFor(p, bg)}` : 'plain';
     case 'color':
       return `color:${bg.color}`;
     case 'gradient':
@@ -92,7 +108,7 @@ function bgSpecFor(p: Photo, bg: BackgroundState): BackgroundSpec | undefined {
     mode: bg.mode,
     color: bg.color,
     color2: bg.color2,
-    blurAmount: bg.blurAmount,
+    blurAmount: blurFor(p, bg),
     image: bg.mode === 'image' ? bg.uploaded?.blob : bg.mode === 'ai' ? bg.generated?.blob : undefined,
     mask: p.mask,
   };
@@ -173,7 +189,7 @@ export function App() {
   const [dragOver, setDragOver] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
-  const loginPending = useRef(hasPendingOpenRouterLogin());
+
   const photosRef = useRef(photos);
   photosRef.current = photos;
   const bgRef = useRef(bg);
@@ -196,7 +212,7 @@ export function App() {
     try {
       const list = await api.providers();
       setProviders(list);
-      if (!initial.hadSaved && !loginPending.current) {
+      if (!initial.hadSaved) {
         // Nothing configured by the user: prefer a provider the server has a key for, else Edify Local.
         const preferred = list.find((p) => p.id !== 'local' && p.serverKeyConfigured && p.supportsVision);
         setSettings((s) => ({ ...s, provider: { ...s.provider, provider: preferred ? preferred.id : 'local' } }));
@@ -209,21 +225,6 @@ export function App() {
   useEffect(() => {
     void loadProviders();
   }, [loadProviders]);
-
-  // Returning from "Connect with OpenRouter": swap the one-time code for the user's key.
-  useEffect(() => {
-    if (!loginPending.current) return;
-    loginPending.current = false;
-    completeOpenRouterLogin()
-      .then((key) => {
-        setSettings((s) => ({
-          ...s,
-          provider: { ...s.provider, provider: 'openrouter', apiKeys: { ...s.provider.apiKeys, openrouter: key } },
-        }));
-        setNotice('Connected to OpenRouter. You can grade photos now.');
-      })
-      .catch((err) => setNotice(`OpenRouter login failed: ${errorMessage(err)}`));
-  }, []);
 
   const providerInfo = providers?.find((p) => p.id === settings.provider.provider);
   const canGenerate = !!providerInfo?.supportsImageGeneration;

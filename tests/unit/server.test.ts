@@ -609,7 +609,14 @@ describe('local provider (end-to-end with a real photo)', () => {
       const [a, b] = body.results;
       // the darkened copy should be brightened more
       expect(b.params.exposure).toBeGreaterThanOrEqual(a.params.exposure);
-      if (mode === 'unified') expect(a.lookName).toBe(b.lookName);
+      if (mode === 'unified') {
+        expect(a.lookName).toBe(b.lookName);
+        const reversed = await post('/api/analyze', {
+          provider: { provider: 'local' }, vibe: 'auto', mode,
+          images: [{ id: 'b', jpegBase64: dark }, { id: 'a', jpegBase64: jpeg }],
+        });
+        expect((reversed.body as AnalyzeResponse).results).toEqual([b, a]);
+      }
     }
     expect(recorded).toHaveLength(0);
   });

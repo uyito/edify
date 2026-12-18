@@ -4,6 +4,7 @@
  * image stats, then layers a creative look picked from the vibe, the stats and the
  * user's free-text notes.
  */
+import { estimateExposure } from './exposure';
 import type { GradeParams, ImageStats, LookCategory, VibeId } from './types';
 import { sanitizeParams } from './params';
 import { PRESETS, getPreset, presetForCategory, type Preset } from './presets';
@@ -64,7 +65,8 @@ function correctionFromStats(stats: ImageStats, vibe: VibeId): Correction {
 
   // exposure toward a pleasing mean (lower for night / moody vibes)
   const night = vibe === 'rave' || vibe === 'cinematic';
-  const target = night ? 0.36 : 0.46;
+  const occasion = vibe === 'wedding' || vibe === 'event' || vibe === 'birthday';
+  const target = night ? 0.36 : occasion && meanLuma < 0.3 ? 0.35 : 0.46;
   let exposure = 0;
   // bright scenes (overcast sky, snow, high-key) are often meant to be bright: only
   // pull down gently, mostly when highlights are actually clipping
@@ -72,6 +74,12 @@ function correctionFromStats(stats: ImageStats, vibe: VibeId): Correction {
   if (meanLuma < target - 0.05 || tooBright) {
     const ev = Math.log2(srgbToLinear(target) / Math.max(srgbToLinear(meanLuma), 0.002));
     exposure = ev > 0 ? clamp(ev * 0.65, 0, 1.25) : clamp(ev * 0.35, -0.6, 0);
+    // Retain the direction of the technical fix. Keep intentional low-key
+    // lighting and avoid driving the entire scene toward daylight.
+    const estimate = estimateExposure(stats);
+    if (!night && Number.isFinite(estimate)) {
+      exposure = exposure * .65 + .35 * (ev > 0 ? clamp(estimate, 0, 1) : clamp(estimate, -.6, 0));
+    }
     // already clipped highlights: don't push brighter much
     if (exposure > 0 && clipH > 0.03) exposure *= 0.5;
     if (Math.abs(exposure) >= 0.1) notes.push(exposure > 0 ? 'brightened the underexposed frame' : 'pulled down the overexposed frame');
@@ -101,7 +109,7 @@ function correctionFromStats(stats: ImageStats, vibe: VibeId): Correction {
   let highlights = 0;
   if (clipH > 0.01 || meanLuma > 0.65) {
     highlights = -clamp(15 + clipH * 250, 15, 40);
-    notes.push('recovered bright highlights');
+    notes.push('softened bright highlights');
   }
   let shadows = 0;
   if (clipS > 0.04 || (meanLuma < 0.3 && !night)) {
@@ -128,6 +136,13 @@ function pickCategory(stats: ImageStats, vibe: VibeId, text: string): { category
       return { category: 'bright-airy', presetId: 'golden-wedding', why: 'the wedding vibe' };
     case 'rave':
       return { category: 'neon-night', presetId: 'rave-neon', why: 'the rave vibe' };
+    case 'memorial':
+    case 'home':
+    case 'pets':
+    case 'wildlife':
+    case 'nature':
+      return { category: 'natural', why: 'the ' + vibe + ' setting' };
+    case 'birthday':
     case 'event':
       return { category: 'vibrant', why: 'the party vibe' };
     case 'portrait':
@@ -157,16 +172,82 @@ function pickCategory(stats: ImageStats, vibe: VibeId, text: string): { category
   }
 }
 
-export function localAnalyze(stats: ImageStats, vibe: VibeId, notes?: string): LocalAnalysis {
+export function localAnalyze(stats: ImageStats, vibe: VibeId, notes?: string, lookStats?: ImageStats): LocalAnalysis {
   const safeStats: ImageStats = stats && typeof stats === 'object' ? stats : ({} as ImageStats);
   const text = String(notes ?? '').toLowerCase();
+  if (vibe === 'auto') {
+    if (/\b(wedding|bridal|bride|groom|nuptials)\b/.test(text)) vibe = 'wedding';
+    else if (/\b(funeral|memorial|wake)\b/.test(text)) vibe = 'memorial';
+    else if (/\b(interior|house|home|real estate|architecture)\b/.test(text)) vibe = 'home';
+    else if (/\b(dogs?|puppy|cats?|pets?)\b/.test(text)) vibe = 'pets';
+    else if (/\b(wildlife|birds?|safari)\b/.test(text)) vibe = 'wildlife';
+    else if (/\b(nature|landscape|mountains?|forest)\b/.test(text)) vibe = 'nature';
+    else if (/\bbirthday\b/.test(text)) vibe = 'birthday';
+    else if (/\b(party|graduation|anniversary|quinceañera|celebration|baby shower)\b/.test(text)) vibe = 'event';
+  }
+  const scene = lookStats ?? safeStats;
+  if (vibe === 'auto' && scene.faceLuma !== undefined) vibe = 'portrait';
   const corr = correctionFromStats(safeStats, vibe);
-  const pick = pickCategory(safeStats, vibe, text);
+  const pick = pickCategory(scene, vibe, text);
   let preset: Preset = (pick.presetId && getPreset(pick.presetId)) || presetForCategory(pick.category);
   if (preset.category !== pick.category) preset = presetForCategory(pick.category);
   const base = structuredClone(preset.params);
 
+  const wedding = pick.presetId === 'golden-wedding';
+  const party = (vibe === 'event' || vibe === 'birthday') && pick.why !== 'your notes';
+  const people = ['wedding', 'portrait', 'event', 'birthday', 'memorial'].includes(vibe);
+  const center = safeStats.faceLuma ?? safeStats.centerLuma;
+  if (typeof center === 'number' && center < .33 && safeStats.meanLuma - center > .12 && vibe !== 'rave') {
+    corr.shadows = Math.max(corr.shadows, 30);
+    corr.highlights = Math.min(corr.highlights, -20);
+    corr.notes.push(safeStats.faceLuma !== undefined
+      ? 'lifted shadows for the backlit face' : 'opened the dark centre while holding bright edges');
+  }
+  const detail = ['home', 'pets', 'wildlife', 'nature'].includes(vibe);
+  base.sharpness = safeStats.meanLuma < .23 || base.grain > 15 ? 0 : detail ? 28 : people ? 12 : 16;
+  if ((vibe === 'portrait' && safeStats.faceLuma !== undefined) || /blur (the )?background/.test(text)) base.backgroundBlur = 18;
+  if (/no blur|keep (the )?background sharp/.test(text)) base.backgroundBlur = 0;
+  if (/no sharpen/.test(text)) base.sharpness = 0;
+  if (vibe === 'memorial' && pick.why !== 'your notes') {
+    base.vibrance = 0;
+    base.contrast = 3;
+    base.saturation = -7;
+    base.shadows = 18;
+  }
+  if (vibe === 'home' && safeStats.clippedHighlights > .01) {
+    base.highlights = -36;
+    base.shadows = 22;
+  }
+  if (detail && scene.meanSat > .32) base.vibrance = 0;
+  if (vibe === 'nature' && scene.meanSat < .22) base.vibrance = 17;
+  if (wedding) {
+    // Keep white fabrics neutral and preserve the black point at receptions.
+    base.temperature = 5;
+    base.splitToning.highlightSat = 5;
+    base.splitToning.shadowSat = 0;
+    base.fade = 2;
+    base.shadows = 12;
+    base.exposure = safeStats.meanLuma > .55 || safeStats.clippedHighlights > .01 || safeStats.meanLuma < .3 ? 0 : .1;
+  }
+  if (party) {
+    base.contrast = 8;
+    base.vibrance = 18;
+    base.saturation = 0;
+    base.whites = 0;
+    base.skinProtect = 82;
+  }
+  if (party || wedding) {
+    if (scene.meanSat > .32) base.vibrance = 4;
+    if (safeStats.clippedHighlights > .03) base.highlights = -35;
+    if (/candle|lantern|golden hour/.test(text)) {
+      corr.temperature *= .25;
+      corr.exposure = Math.min(.35, corr.exposure);
+      corr.shadows = Math.min(15, corr.shadows);
+    }
+  }
+
   // merge: corrections stack on top of the look so the photo is fixed AND styled
+  const creative = lookStats ? correctionFromStats(scene, vibe) : corr;
   const p: GradeParams = {
     ...base,
     exposure: base.exposure + corr.exposure,
@@ -174,8 +255,8 @@ export function localAnalyze(stats: ImageStats, vibe: VibeId, notes?: string): L
     tint: base.tint + corr.tint,
     highlights: Math.min(base.highlights, base.highlights * 0.5 + corr.highlights),
     shadows: Math.max(base.shadows, base.shadows * 0.5 + corr.shadows),
-    contrast: base.contrast + corr.contrast,
-    vibrance: base.vibrance + corr.vibrance,
+    contrast: base.contrast + creative.contrast,
+    vibrance: base.vibrance + creative.vibrance,
   };
 
   const extras: string[] = [];
@@ -193,7 +274,7 @@ export function localAnalyze(stats: ImageStats, vibe: VibeId, notes?: string): L
   }
   if (/\bgrain|grainy/.test(text) && !/no\s+grain/.test(text)) p.grain = Math.max(p.grain, 20);
   if (/no\s+grain/.test(text)) p.grain = 0;
-  if (/skin/.test(text) || vibe === 'portrait' || vibe === 'wedding') p.skinProtect = Math.max(p.skinProtect, vibe === 'portrait' ? 85 : 75);
+  if (/skin/.test(text) || people) p.skinProtect = Math.max(p.skinProtect, vibe === 'portrait' ? 85 : 75);
   if (/subtle|light touch|gentle/.test(text)) p.intensity = Math.min(p.intensity, 70);
 
   const params = sanitizeParams(p);

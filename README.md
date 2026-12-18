@@ -8,10 +8,9 @@ photo and choose the best grade. Fine-tune anything, then download everything as
 
 ## The one rule: your photos are never redrawn
 
-The AI **never generates or edits pixels**. It only returns grading *numbers* (exposure, white balance, contrast,
-split-toning, grain, …). Edify's own deterministic engine applies those numbers to your original pixels, so faces,
-bodies and details stay exactly as they were. Background replacement is **off by default**; when you turn it on,
-a person mask keeps the person's pixels bit-for-bit and only the background is swapped.
+For grading, a model returns filter parameters. Edify applies them to your original pixels.
+Neither local nor online grading calls an image generator. Background replacement is a separate,
+opt-in tool. Leave it off to keep the original scene.
 
 ## Features (MVP)
 
@@ -19,9 +18,10 @@ a person mask keeps the person's pixels bit-for-bit and only the background is s
 - **Log in, no keys**: "Connect with OpenRouter" signs you in and gives Edify access to GPT, Claude, Gemini,
   Kimi and more through one account.
 - **Any common image format**: JPEG, PNG, WebP, HEIC/HEIF (iPhone), TIFF, AVIF, GIF, BMP and SVG. Camera RAW
-  files are not supported yet.
+  imports use the largest readable embedded JPEG preview (at least 640 pixels on one side).
+  Exports use that preview’s resolution and orientation. Sensor data is never developed.
 - **Bring your own AI**: OpenAI, Anthropic Claude, Google Gemini, Moonshot Kimi, any OpenAI-compatible endpoint
-  (OpenRouter, Ollama, LM Studio…), or **Edify Local** (built-in heuristics, no API key, works offline).
+  (OpenRouter, Ollama, LM Studio…), or **Edify Local** (local exposure model, face metering and presets, no API key).
 - **AI decides the look**: natural, bright & airy, warm film, cinematic, moody, black & white, retro, vibrant,
   neon night, pastel, matte. The AI explains each choice.
 - **Vibes and notes**: tell it the feel you want ("wedding, soft and warm, keep skin natural").
@@ -32,10 +32,26 @@ a person mask keeps the person's pixels bit-for-bit and only the background is s
 - **Export**: full-resolution JPEGs in a ZIP, single photos, or the look as a `.cube` LUT (works in Premiere,
   DaVinci Resolve, Final Cut, and it's the bridge to the video phase).
 
+## Getting individual edits
+
+Leave **Per-photo looks** selected for mixed batches. Each preview gets its own analysis, sliders
+and explanation. **One consistent look** is optional. Local matching uses median batch statistics
+for style and keeps each photo’s technical adjustments. Reordering the batch keeps the same results.
+
+- For a candlelit party, choose Birthday and add “preserve candlelight”. Try Wedding, Funeral / Memorial,
+  Homes / Interiors, Pets, Wildlife or Nature for more specific guidance. Local Auto uses scene statistics
+  and face detection. Select a vibe or mention the occasion in notes for context it cannot infer.
+- Adjust **Sharpness** in Fine Tune. For portraits, select **Background → Blur background → Adaptive blur
+  per photo** to use each photo’s suggested amount. Review hair and edges before export. Segmentation
+  can miss people and does not isolate pets. Colour matching always measures the original scene.
+- JPEG exports include spatial effects. A colour LUT cannot encode sharpening, blur, grain or vignette.
+
+See [grading model and reference data](GRADING.md) for training, evaluation and limitations.
+
 ## Connecting your AI
 
 The easiest way is **Connect with OpenRouter**: pick OpenRouter as the provider, click the button, log in on
-OpenRouter and approve. No key to paste. You pay OpenRouter for usage and choose any model it offers.
+OpenRouter in the pop-up and approve. Your editing tab stays open with its photos and edits. You pay OpenRouter for usage and choose any model it offers.
 
 Chat subscriptions (ChatGPT Plus, Claude Pro, Gemini Advanced) can't be used by third-party apps. To use a
 provider directly, you need its **API key**:
@@ -74,8 +90,8 @@ npm run fetch:model   # one-time: downloads the person-segmentation model (~170 
 npm start             # builds the web app and serves everything on http://localhost:3000
 ```
 
-Keep the default port when using the OpenRouter login on your own machine: its login page only returns to
-`localhost` on port 3000 (or to an `https` address once the app is hosted).
+Use `http://localhost:3000` locally or HTTPS when hosted. Allow pop-ups for sign-in.
+Edify sends the current origin plus a trailing slash as the callback URL.
 
 For development with hot reload (web app on http://localhost:3000):
 
@@ -86,11 +102,13 @@ npm run dev
 ## Tests
 
 ```bash
+npm run fetch:samples # required portrait and pose fixtures
 npm test              # unit + API tests (engine, providers with mock servers, segmentation)
 ```
 
 ```bash
-npm run fetch:samples # downloads public sample photos into ./samples
+npm install --no-save playwright
+npx playwright install chromium  # or set CHROMIUM_PATH to an installed Chromium
 ```
 
 ```bash

@@ -26,7 +26,7 @@ export async function convertToJpeg(input: Buffer): Promise<Buffer> {
     }
   }
   if (isCameraRaw(input)) {
-    throw new Error("Camera RAW files (CR2, NEF, ARW, DNG, RAF...) aren't supported yet. Export them as JPEG, TIFF or HEIC first.");
+    throw new Error("Cannot read this camera RAW file. Export as JPEG or TIFF first.");
   }
   throw new Error('This file is not an image Edify can read. Supported: JPEG, PNG, WebP, GIF, AVIF, BMP, SVG, HEIC/HEIF and TIFF.');
 }
@@ -62,4 +62,30 @@ function isCameraRaw(b: Buffer): boolean {
     b.toString('latin1', 8, 12) === 'crx ' ||
     /^(II\*\0|MM\0\*|IIRO|IIRS|IIU\0)/.test(head)
   );
+}
+
+/** Camera files can contain both a thumbnail and a larger JPEG preview.
+ * Inspect a bounded number of start markers and decode the largest valid candidate. */
+export async function rawPreview(input: Buffer): Promise<Buffer> {
+  const marker = Buffer.from([0xff, 0xd8, 0xff]);
+  const candidates: { offset: number; area: number }[] = [];
+  let offset = 0;
+  for (let i = 0; i < 24; i++) {
+    offset = input.indexOf(marker, offset);
+    if (offset < 0) break;
+    try {
+      const m = await sharp(input.subarray(offset), { limitInputPixels: 80_000_000 }).metadata();
+      if (m.format === 'jpeg' && Math.max(m.width, m.height) >= 640) {
+        candidates.push({ offset, area: m.width * m.height });
+      }
+    } catch { /* A marker inside compressed data may be accidental. */ }
+    offset += marker.length;
+  }
+  for (const candidate of candidates.sort((a, b) => b.area - a.area).slice(0, 3)) {
+    try {
+      return await sharp(input.subarray(candidate.offset), { limitInputPixels: 80_000_000 })
+        .rotate().jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
+    } catch { /* Try the next preview. */ }
+  }
+  throw new Error('No usable embedded JPEG preview in this camera RAW file. Export as JPEG or TIFF first.');
 }

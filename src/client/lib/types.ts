@@ -68,6 +68,7 @@ export interface BackgroundSpec {
 
 export interface BackgroundState {
   mode: BackgroundMode;
+  adaptiveBlur?: boolean;
   color: string;
   color2: string;
   blurAmount: number;

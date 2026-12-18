@@ -198,3 +198,24 @@ export function blurImage(img: RGBAImage, radius: number): RGBAImage {
   }
   return { data: out, width: w, height: h };
 }
+
+/** Bounded luminance sharpening. Three rolling rows keep full-size exports cheap. */
+export function sharpen(data: Uint8ClampedArray, width: number, height: number, amount: number) {
+  if (width < 3 || height < 3 || amount <= 0) return;
+  const rows = Array.from({ length: 3 }, () => new Float32Array(width));
+  for (let y = 0; y < height; y++) {
+    const below = rows[y % 3];
+    for (let x = 0, i = y * width * 4; x < width; x++, i += 4) {
+      below[x] = .2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2];
+    }
+    if (y < 2) continue;
+    const mid = rows[(y + 2) % 3], above = rows[(y + 1) % 3];
+    for (let x = 1; x < width - 1; x++) {
+      const detail = mid[x] - (mid[x - 1] + mid[x + 1] + above[x] + below[x]) / 4;
+      if (Math.abs(detail) < 3) continue;
+      const delta = Math.max(-20, Math.min(20, detail)) * amount;
+      const offset = ((y - 1) * width + x) * 4;
+      for (let c = 0; c < 3; c++) data[offset + c] += delta;
+    }
+  }
+}
