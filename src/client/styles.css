@@ -917,7 +917,7 @@ input[type='range']::-moz-range-thumb {
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--card-radius, var(--radius));
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -934,7 +934,7 @@ input[type='range']::-moz-range-thumb {
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: var(--card-media-aspect, 4 / 3);
   padding: 0;
   border: 0;
   background: #0d0e12;
@@ -948,10 +948,10 @@ input[type='range']::-moz-range-thumb {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.4s ease;
+  transition: transform var(--card-zoom-duration, 0.4s) ease;
 }
 .card:hover .card-media img {
-  transform: scale(1.02);
+  transform: scale(var(--card-hover-zoom, 1.02));
 }
 .card-overlay {
   position: absolute;

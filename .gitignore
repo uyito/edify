@@ -5,3 +5,4 @@ samples/
 test-results/
 .env
 *.log
+.impeccable/config.local.json

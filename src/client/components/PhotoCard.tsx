@@ -1,4 +1,5 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
+import { useDialKit } from 'dialkit';
 import type { Photo } from '../lib/types';
 import { categoryLabel } from '../lib/labels';
 
@@ -16,9 +17,25 @@ export const PhotoCard = memo(function PhotoCard({ photo, index, onOpen, onRetry
   const graded = photo.status === 'graded' && photo.look;
   const src = graded && photo.gradedUrl ? photo.gradedUrl : photo.previewUrl;
   const pending = graded && !photo.gradedUrl;
+  // Live tuning controls (DialKit). Defaults match styles.css; the panel only shows in development.
+  const dial = useDialKit('Photo card', {
+    radius: [12, 0, 32, 1],
+    image: {
+      aspect: { type: 'select', options: ['4 / 3', '3 / 2', '1 / 1', '16 / 9'], default: '4 / 3' },
+      hoverZoom: [1.02, 1, 1.15, 0.01],
+      zoomSeconds: [0.4, 0, 1.2, 0.05],
+    },
+  }, { id: 'photo-card' });
+  const dialStyle = {
+    '--card-radius': `${dial.radius}px`,
+    '--card-media-aspect': dial.image.aspect,
+    '--card-hover-zoom': dial.image.hoverZoom,
+    '--card-zoom-duration': `${dial.image.zoomSeconds}s`,
+  } as CSSProperties;
   return (
     <article
       className={`card status-${photo.status}`}
+      style={dialStyle}
       data-testid="photo-card"
       data-status={photo.status}
       data-photo-id={photo.id}

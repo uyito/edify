@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { dialkit } from 'dialkit/vite';
 
 export default defineConfig({
   root: 'src/client',
-  plugins: [react()],
+  plugins: [react(), dialkit()],
   build: { outDir: '../../dist/client', emptyOutDir: true },
   worker: { format: 'es' },
   server: {
